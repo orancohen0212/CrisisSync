@@ -21,7 +21,7 @@
      - שליפת כל הציוד (SELECT).
      - עדכון status ו-current_station_id, עם `last_status_update = NOW()`.
    - **מניעת Race Condition.** מומלצת אופציה א' (נעילה אופטימית), כי היא מתאימה למתודה `updateEquipmentStatusOptimistic(..., expectedVersion)` שכבר יש במודל:
-     - השרת מריץ `UPDATE ... WHERE equipment_id=? AND status='Available' AND version=?`, ומעלה את `version` ב-1.
+     - השרת מריץ `UPDATE ... WHERE equipment_id=? AND version=?` (ובשריון ל-`Reserved` גם `AND status='Available'`), ומעלה את `version` ב-1.
      - אם הפקודה מחזירה 1: העדכון הצליח, והשרת עושה `sendToAllClients`.
      - אם היא מחזירה 0: השרת שולח Conflict רק ללקוח שנכשל.
 3. **ממשק השרת (JavaFX):**
@@ -78,10 +78,17 @@
 ### 3. חלוקת עבודה בין 4 שותפים
 | שותף | אחריות קוד מרכזית | בדיקות ואינטגרציה | חלק בתיעוד (באנגלית בלבד) |
 | :--- | :--- | :--- | :--- |
-| **שותף 1**<br>Database & Concurrency | • סכמת MySQL + נתוני דוגמה (`schema.sql`)<br>• ניהול חיבורים (`DBConnection`)<br>• שכבת ה-DAO (`EquipmentDAO`): שליפות, סינון ו-`UPDATE` עם Optimistic Locking (`WHERE equipment_id=? AND version=?`, ותוספת `AND status='Available'` **רק** כשהסטטוס החדש הוא `Reserved`). | בדיקות יחידה וסימולציית Race Condition (שני עדכונים מקביליים על אותו פריט) + אינטגרציה מול השרת. | חלק ה-Database, ה-ERD ומנגנון ה-Concurrency ב-`ARCHITECTURE.md`. |
-| **שותף 2**<br>OCSF Server & Logic | • מימוש `LogisticsServer` (יורש מ-`AbstractServer`)<br>• ניתוב הודעות (`ProtocolMessage`) לשכבת ה-DAO<br>• טיפול בשגיאות, ניהול לקוחות מחוברים, שידור עדכונים (Broadcast) והעברת אירועים ל-`ServerMonitorUI`. | בדיקת שרת מול DAO אמיתי (או Stub בהתחלה) + הובלת אינטגרציית צד-שרת. | חלק ארכיטקטורת השרת והפרוטוקול ב-`ARCHITECTURE.md`. |
-| **שותף 3**<br>Client UI (`LogisticsUI`) | • ממשק הלקוח המלא ב-JavaFX (`TableView`, חיפוש/סינון, פעולות שריון/שחרור/עדכון סטטוס, חלונות `Alert` במקרה של התנגשות גרסאות)<br>• עטיפת כל עדכוני ה-UI ב-`Platform.runLater(...)`. | עבודה ובדיקות מול Stub של `LogisticsClient` עד האינטגרציה, ואז חיבור ללקוח האמיתי. | חלק ה-Client UI / UX והסבר שימוש ב-`ARCHITECTURE.md` / `README.md`. |
-| **שותף 4**<br>OCSF Client, Monitor UI & Packaging | • מימוש `LogisticsClient` (יורש מ-`AbstractClient`) + ממשק Callbacks ל-`LogisticsUI`<br>• ממשק `ServerMonitorUI` ב-JavaFX (לוג חי, לקוחות מחוברים, הפעלה/עצירה של השרת עם `Platform.runLater`)<br>• אריזת שני ה-JAR-ים (Client + Server כולל JavaFX, OCSF ו-MySQL Connector/J). | הובלת אינטגרציית צד-לקוח (`LogisticsClient` ↔ `LogisticsUI`) + ניסוי בניית JAR מוקדם (עד 9.12–10.12). | ריכוז `SPRINT_BACKLOG.md` (כל אחד מעדכן את המשימות שלו) + הוראות Build & Run ב-`README.md`. |
+| **שותף 1**<br>Database & Concurrency | • סקריפט ה-SQL של ההנחיות (`sql/crisissync_proto.sql`, כבר במאגר)<br>• `JdbcResourceDAO` (מממש את `ResourceDAO`, ב-`server.dao`) כולל פתיחת חיבור JDBC: שליפה ו-`UPDATE` עם Optimistic Locking (`WHERE equipment_id=? AND version=?`, ותוספת `AND status='Available'` **רק** כשהסטטוס החדש הוא `Reserved`)<br>• `ResourceControl` (ב-`server.control`): `getAllEquipment()`, `updateEquipmentStatus(...)` שמחזיר `true` לזוכה ו-`false` ל-Conflict (שגיאת DB נזרקת כ-RuntimeException). | בדיקות יחידה וסימולציית Race Condition (3 threads מעדכנים את פריט 101) + אינטגרציה מול השרת. | חלק ה-Database, ה-ERD ומנגנון ה-Concurrency ב-`ARCHITECTURE.md`. |
+| **שותף 2**<br>OCSF Server & Logic | • `CrisisSyncServer` (יורש מ-`AbstractServer`, ב-`server.control`)<br>• ניתוב הודעות (`ProtocolMessage`) אל `ResourceControl` (לא ישירות ל-DAO)<br>• תשובה ישירה לזוכה, `sendToAllClients` עם `BROADCAST_UPDATE`, `CONFLICT_ERROR` ישיר למפסיד<br>• ניהול לקוחות מחוברים: דריסת `clientConnected`, `clientDisconnected` **וגם** `clientException` (ניתוק פתאומי מגיע רק אליה), שמירת IP/Host עם `setInfo` כבר בחיבור<br>• דיווח ל-`ServerMonitorView`. | בדיקת שרת מול `ResourceControl` עם `ResourceDAO` מדומה בזיכרון + `ServerMonitorView` מדומה שמדפיס לקונסול; הובלת אינטגרציית צד-שרת. | חלק ארכיטקטורת השרת והפרוטוקול ב-`ARCHITECTURE.md`. |
+| **שותף 3**<br>Client UI & Client Control | • `LoginUI` (שדות IP ו-Port, **בלי localhost בקוד**)<br>• `LogisticsUI` (יורש מ-`JavaFxView`, מממש `InventoryView`): `TableView`, `ComboBox` סטטוס, שדה תחנה, הודעה ירוקה בהצלחה, Conflict Alert, רענון אוטומטי<br>• `ResourceClientControl` (ב-`client.control`): שליחת `GET_EQUIPMENT`/`UPDATE_EQUIPMENT`, המרת `Equipment` ל-`EquipmentRowViewData`, טיפול בהודעות שמגיעות מהשרת<br>• כל עדכוני ה-UI בתוך `Platform.runLater(...)`. | עבודה ובדיקות מול `FakeCrisisSyncClient extends CrisisSyncClient` (בתיקיית הבדיקות) עד האינטגרציה, ואז חיבור ללקוח האמיתי. | חלק ה-Client UI / UX והסבר שימוש ב-`ARCHITECTURE.md` / `README.md`. |
+| **שותף 4**<br>OCSF Client, Monitor UI & Packaging | • `CrisisSyncClient` (יורש מ-`AbstractClient`, ב-`client.control`): `connectToServer`, `sendRequest`, `handleMessageFromServer` שמעביר ל-`ResourceClientControl`, טיפול בניתוק<br>• `ServerMonitorUI` (מממש `ServerMonitorView`): טבלת לקוחות מחוברים, יומן חי, עם `Platform.runLater`<br>• `ServerLauncher` ו-`ClientLauncher` (ב-`server.boundary` / `client.boundary`)<br>• אריזת שני ה-JAR-ים עם maven-shade (כולל OCSF ו-MySQL Connector/J). | הובלת אינטגרציית צד-לקוח (`CrisisSyncClient` ↔ `ResourceClientControl`) + ניסוי בניית JAR מוקדם (עד 9.12–10.12). | ריכוז `SPRINT_BACKLOG.md` (כל אחד מעדכן את המשימות שלו) + הוראות Build & Run ב-`README.md`. |
+
+#### נקודת התחלה במאגר (6.12)
+- **השמות בקוד = השמות בדיאגרמת המחלקות.** לא מוסיפים ממשקים או מחלקות שלא מופיעים במודל.
+- כבר קיימים ומתקמפלים: מודול `ocsf`, חבילת `common`, הממשקים `ResourceDAO`, `ServerMonitorView`, `InventoryView`, ה-ViewData, ו-`JavaFxView`.
+- **שלדים עם חתימות סופיות** (הגוף זורק `UnsupportedOperationException` עד שהבעלים כותב אותו): `ResourceControl` (שותף 1), `CrisisSyncClient` (שותף 4), `ResourceClientControl` (שותף 3). לא משנים חתימה בלי לעדכן את כולם.
+- **משוב בלקוח:** `showAlert("Success", msg, false)` מוצג ב-`LogisticsUI` כתווית ירוקה; `showAlert("Conflict", msg, true)` מוצג כ-Conflict Alert.
+- כל אחד עובד בקבצים שלו בלבד, וכל stub/fake נכתב בתיקיית `src/test` של המודול שלו.
 
 ### עבודה משותפת לכולם (לא נספרת בחלוקה)
 - **6.12 (היום):** ישיבת חוזה, הקמת GitHub ו-`.gitignore`, כתיבת ודחיפת `common` (שעה-שעתיים).

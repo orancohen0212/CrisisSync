@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies OCSF wire compatibility (Java serialization round-trip) and DB enum mapping
- * for the Day 1 Contract.
+ * for the shared common package.
  */
 class ContractSerializationTest {
 
