@@ -1,0 +1,97 @@
+@startuml
+skinparam conditionStyle diamond
+
+|Dispatcher (Actor)|
+start
+:Select Ready Task & Predefined Resource Package on DispatcherUI;
+
+' retry loop (TEST-03): after a conflict the dispatcher sees the current statuses and decides
+repeat
+  |Dispatcher (Actor)|
+  :Submit Manual Reservation Request;
+
+  |ReservationControl (Controller)|
+  :Verify Dispatcher Session & Role via AuthControl;
+
+  if () then ([Unauthorized])
+    :Reject Request & Write Unauthorized Attempt to Audit Log;
+    |Dispatcher (Actor)|
+    :Receive Authorization Error: Reservation Request Rejected on DispatcherUI;
+    stop
+  else ([Authenticated])
+    |ReservationControl (Controller)|
+    :Begin Atomic SQL Transaction & Lock Task;
+    :Check Task Is Still Ready (canBeReserved) & Request Matches the Task's Package Exactly, Then Lock Its Resources & Check They Are All Available;
+  endif
+
+  if () then ([Task No Longer Ready])
+    :Rollback Transaction;
+    |Dispatcher (Actor)|
+    :Receive Error: Task Is No Longer Ready (Cancelled or Already Active) on DispatcherUI;
+    stop
+  else ([Task Ready])
+  endif
+
+  |ReservationControl (Controller)|
+  if () then ([Exact Package Requested & All Available])
+    :Reserve Entire Package, Assign Reserved Field Commander to Task, Set Task Status to Active & Commit Transaction;
+    :Push Live Status Update to Connected Stations;
+    fork
+      :Write Reservation Entry to Audit Log;
+    fork again
+      |Dispatcher (Actor)|
+      :Receive Reservation Confirmation & Active Task Status on DispatcherUI;
+    fork again
+      |Field Commander (Actor)|
+      :View Assigned Active Task on FieldCommanderUI;
+    end fork
+
+    |Field Commander (Actor)|
+    :Execute Task & Report Task Completion;
+
+    |TaskLifecycleControl (Controller)|
+    :Verify Assigned Field Commander via AuthControl;
+
+    if () then ([Unauthorized])
+      :Reject Completion Request & Write Unauthorized Attempt to Audit Log;
+      |Field Commander (Actor)|
+      :Receive Authorization Error: Completion Request Rejected on FieldCommanderUI;
+      stop
+    else ([Assigned Field Commander])
+      |TaskLifecycleControl (Controller)|
+      :Begin SQL Transaction, Lock Task & Check It Is Still Active (canBeCompleted);
+    endif
+
+    if () then ([Task No Longer Active])
+      :Rollback Transaction;
+      |Field Commander (Actor)|
+      :Receive Error: Task Is No Longer Active (Cancelled) on FieldCommanderUI;
+      stop
+    else ([Task Active])
+      |TaskLifecycleControl (Controller)|
+      ' one JDBC connection is not thread-safe: the SQL steps of the transaction run in sequence
+      :Set Task Status to Completed;
+      :Lock Dependent Tasks by Ascending taskId & Promote Each to Ready if It Is Blocked and All Its Prerequisites Are Completed;
+      :Release All Task Resources to Available;
+      :Commit Transaction;
+      :Push Live Completion Update to Connected Stations;
+      fork
+        :Write Completion Entry to Audit Log;
+      fork again
+        |Field Commander (Actor)|
+        :Receive Completion Confirmation: Task Completed & Resources Released on FieldCommanderUI;
+      fork again
+        |Dispatcher (Actor)|
+        :Receive Final Notification: Task Completed & Resources Available on DispatcherUI;
+      end fork
+      stop
+    endif
+  else ([Package Mismatch or Resource Conflict])
+    |ReservationControl (Controller)|
+    :Rollback Transaction & Keep Task Ready;
+    |Dispatcher (Actor)|
+    :Receive Alert: Package Mismatch or Resource Conflict, with Current Resource Statuses on DispatcherUI;
+  endif
+repeat while () is ([Retry with Corrected or Released Resources]) not ([Give Up])
+stop
+@enduml

@@ -1,0 +1,177 @@
+@startuml
+title Sequence 2 - SLA Report Generation and Viewing
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+
+actor "System Administrator" as Admin
+boundary "adminReportUI : AdminReportUI" as UI
+control "reportClientCtrl : ReportClientControl" as RCC
+control "client : CrisisSyncClient" as CL
+control "server : CrisisSyncServer" as SRV
+control "conn : ConnectionToClient" as CONN
+control "scheduler : ReportScheduler" as SCH
+control "reportCtrl : ReportControl" as RC
+control "authCtrl : AuthControl" as AUTH
+control "factory : ReportGeneratorFactory" as FAC
+control "generator : SlaReportGenerator" as GEN
+entity "report : SlaReport" as REP
+entity "event : EmergencyEvent" as EVT
+boundary "reportDAO : ReportDAO" as RDAO
+boundary "eventTaskDAO : EventTaskDAO" as ETDAO
+boundary "auditLogDAO : AuditLogDAO" as ADAO
+
+' =====================================================================
+' PART 1 - GENERATE THE SLA REPORT FOR A MONTH
+' =====================================================================
+alt Automatic month-end generation or recovery after server downtime (FR2.1, NFR2.4)
+
+  [-> SCH ++ : startMonthlyWatch()
+  loop every checkIntervalSeconds
+    SCH -> SCH : detectMonthEndOrMissedRun()
+    opt targetMonth found (a calendar month has ended, or a generation was missed while the server was down)
+      note right of SCH : Generation starts within 5 minutes of the month end\nor of the server start (NFR2.4)
+      SCH -> SCH : triggerScheduledGeneration(targetMonth)
+      SCH -> RC ++ : generateScheduledMonthlyReports(targetMonth)
+      ref over RC, FAC, GEN, REP, EVT, RDAO, ETDAO, ADAO
+        Same generation steps as the on-demand branch below
+        (look up an existing report, create the generator, build, save),
+        audited with actorUserId = schedulerUserId
+      end ref
+      RC -> SRV ++ : broadcastStatusUpdate(updateMsg)
+      note right of SRV : Notifies the connected System Administrator\nstations that the new report is available
+      SRV -> SRV : sendToAllClients(msg)
+      return
+      return reports
+    end
+  end
+  deactivate SCH
+
+else On-demand generation for a selected past month (FR2.2)
+
+  Admin -> UI ++ : onGenerateSlaReportClicked(month)
+  UI -> RCC ++ : requestSlaReport(targetMonth)
+  RCC -> CL ++ : sendRequest(message)
+  CL -> CL : sendToServer(msg)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate RCC
+  deactivate UI
+  SRV -> RC ++ : generateReportOnDemand(ReportType.SLA_COMPLIANCE, targetMonth, adminId)
+  RC -> AUTH ++ : verifyUserRole(adminId, UserRole.SYSTEM_ADMIN)
+  return isAuthorized
+  break isAuthorized = false
+    RC -> ADAO : insertAuditEntry(adminId, "UNAUTHORIZED_REPORT_REQUEST", 0, details)
+    note right of RC : Server replies with an error; AdminReportUI shows\nshowAlert("Access Denied", message, true)
+  end
+
+  note over RC, ADAO : Non-blocking: runs on a worker thread, so Dispatcher requests stay fast (NFR2.1)
+  RC -> RDAO ++ : findReportByTypeAndMonth(ReportType.SLA_COMPLIANCE, targetMonth)
+  return existingReport
+
+  alt existingReport != null (report for this month already exists)
+    note right of RC : Use the stored report - no recalculation
+  else existingReport == null
+    RC -> FAC ++ : createGenerator(ReportType.SLA_COMPLIANCE)
+    create GEN
+    FAC -> GEN : <<create>>\n(eventTaskDAO)
+    note right of GEN : The factory injects the DAO this generator\nneeds, so buildReport(targetMonth) stays the\nsame for every report type (Open-Closed)
+    return generator
+    RC -> GEN ++ : buildReport(targetMonth)
+    GEN -> ETDAO ++ : findClosedEventsInMonth(targetMonth)
+    return closedEvents
+    alt closedEvents is empty (no closed events in the target month)
+      note right of GEN : hasClosedEvents = false ("No Closed Events")
+    else closed events found
+      loop for each closed event
+        GEN -> EVT ++ : calculateTotalElapsedSeconds()
+        note right of EVT : From event opening to the closure\nof its last task (1-second accuracy, FR2.3, NFR2.2)
+        return elapsedSeconds
+      end
+      note right of GEN : result = average elapsed time grouped by EventType
+    end
+    create REP
+    GEN -> REP : <<create>>\n(targetMonth, result)
+    return report
+    RC -> RDAO ++ : saveReport(report)
+    return reportId
+  end
+  RC -> ADAO ++ : insertAuditEntry(adminId, "SLA_REPORT_REQUEST", reportId, details)
+  note right of ADAO : details records whether the report\nwas generated now or loaded
+  return
+  return report
+
+  SRV -> CONN ++ : sendToClient(msg)
+  CONN ->> CL : handleMessageFromServer(msg)
+  deactivate CONN
+  deactivate SRV
+  activate CL
+  CL -> RCC ++ : handleReportResponse(message)
+  RCC -> UI ++ : showAlert("SLA Report", "Report is ready to view", false)
+  return
+  deactivate RCC
+  deactivate CL
+end
+
+' =====================================================================
+' PART 2 - OPEN SLA REPORTS FOR DIFFERENT MONTHS (TEST-10)
+' =====================================================================
+loop for each month the System Administrator selects (switching between past months)
+  Admin -> UI ++ : onViewReportClicked(ReportType.SLA_COMPLIANCE, month)
+  UI -> RCC ++ : viewReport(type, targetMonth)
+  RCC -> CL ++ : sendRequest(message)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate RCC
+  deactivate UI
+  SRV -> RC ++ : viewReport(type, targetMonth, adminId)
+  RC -> AUTH ++ : verifyUserRole(adminId, UserRole.SYSTEM_ADMIN)
+  return isAuthorized
+
+  alt isAuthorized = true
+    RC -> RDAO ++ : findReportByTypeAndMonth(type, targetMonth)
+    return report
+    alt report != null
+      RC -> ADAO ++ : insertAuditEntry(adminId, "VIEW_REPORT", reportId, details)
+      return
+      RC --> SRV : report
+      SRV -> CONN ++ : sendToClient(msg)
+      CONN ->> CL : handleMessageFromServer(msg)
+      deactivate CONN
+      activate CL
+      CL -> RCC ++ : handleReportResponse(message)
+      note right of RCC : Builds SlaReportViewData from the reply -\nthe screen never receives the SlaReport entity
+      RCC -> UI ++ : displaySlaReport(viewData)
+      return
+      deactivate RCC
+      deactivate CL
+    else report == null (no report generated yet for this month)
+      RC --> SRV : null
+      SRV -> CONN ++ : sendToClient(msg)
+      CONN ->> CL : handleMessageFromServer(msg)
+      deactivate CONN
+      activate CL
+      CL -> RCC ++ : handleReportResponse(message)
+      RCC -> UI ++ : showAlert("SLA Report", "No report for this month - generate it on demand", false)
+      return
+      note right of UI : The administrator can start the\non-demand generation (Part 1)
+      deactivate RCC
+      deactivate CL
+    end
+  else isAuthorized = false (session expired or role missing)
+    RC -> ADAO ++ : insertAuditEntry(adminId, "UNAUTHORIZED_REPORT_ACCESS", 0, details)
+    return
+    RC --> SRV : null
+    SRV -> CONN ++ : sendToClient(msg)
+    CONN ->> CL : handleMessageFromServer(msg)
+    deactivate CONN
+    activate CL
+    CL -> RCC ++ : handleReportResponse(message)
+    RCC -> UI ++ : showAlert("Access Denied", message, true)
+    return
+    deactivate RCC
+    deactivate CL
+  end
+  deactivate RC
+  deactivate SRV
+end
+@enduml

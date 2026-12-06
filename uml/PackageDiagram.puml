@@ -1,0 +1,112 @@
+@startuml
+title CrisisSync - Package Diagram (Layered ECB Architecture)
+skinparam packageStyle folder
+set separator none
+
+package client.boundary
+package client.control
+package server.boundary
+package server.control
+package server.dao
+package server.integration
+package common.protocol
+package common.entity
+package common.enums
+package javafx <<framework>>
+package ocsf <<framework>>
+package jdbc <<library>>
+
+' ---- client side: every arrow points down, never to the server packages
+client.boundary ..> client.control : <<access>>
+client.boundary ..> common.enums : <<import>>
+client.boundary ..> javafx : <<import>>
+client.control ..> common.protocol : <<import>>
+client.control ..> common.entity : <<import>>
+client.control ..> common.enums : <<import>>
+client.control ..> ocsf : <<import>>
+
+' ---- server side: every arrow points down, never to the client packages
+server.boundary ..> server.control : <<access>>
+server.boundary ..> javafx : <<import>>
+server.control ..> server.dao : <<access>>
+server.control ..> server.integration : <<access>>
+server.control ..> common.protocol : <<import>>
+server.control ..> common.entity : <<import>>
+server.control ..> common.enums : <<import>>
+server.control ..> ocsf : <<import>>
+server.dao ..> common.entity : <<import>>
+server.dao ..> common.enums : <<import>>
+server.dao ..> jdbc : <<import>>
+
+' ---- shared
+common.protocol ..> common.entity : <<import>>
+common.entity ..> common.enums : <<import>>
+
+note right of client.boundary
+  LoginUI, DispatcherUI, FieldCommanderUI,
+  LogisticsUI, FieldCrewUI, AdminReportUI,
+  JavaFxView (base screen)
+end note
+
+note right of client.control
+  CrisisSyncClient (extends ocsf AbstractClient),
+  AuthClientControl, DispatchClientControl,
+  ResourceClientControl, ReportClientControl,
+  view interfaces (AuthView, DispatchView, TaskBoardView,
+  InventoryView, CrewTaskView, ReportView),
+  view data (*ViewData)
+end note
+
+note right of server.boundary
+  ServerMonitorUI
+  (connected clients + concurrency log)
+end note
+
+note right of server.control
+  CrisisSyncServer (extends ocsf AbstractServer),
+  AuthControl, EventControl, ReservationControl,
+  TaskLifecycleControl, ResourceControl, ReportControl,
+  ReportScheduler, DataLoaderControl,
+  AllocationStrategy (+ strategies),
+  ReportGeneratorFactory, ReportGenerator (+ generators),
+  ServerMonitorView, ClientConnectionViewData
+end note
+
+note right of server.dao
+  DAO interfaces: UserDAO, ResourceDAO, EventTaskDAO,
+  ReportDAO, AuditLogDAO, TransactionManager
+  MySQL implementations: JdbcBaseDAO, Jdbc*DAO,
+  JdbcTransactionManager
+end note
+
+note right of server.integration
+  SettlementGateway (interface),
+  BillingGatewayAdapter
+end note
+
+note right of common.protocol
+  ProtocolMessage, MessageAction
+end note
+
+note right of common.entity
+  User, Resource, Equipment, Personnel, EmergencyEvent,
+  Task, ResourcePackage, ResourceReservation, AuditLogEntry,
+  ManagementReport, SlaReport, ResourceUtilizationReport
+end note
+
+note right of common.enums
+  UserRole, PersonnelRole, EquipmentType, EquipmentStatus,
+  PersonnelStatus, EventType, EventStatus, TaskStatus, ReportType
+end note
+
+note bottom of jdbc
+  Layering rules: every dependency points from the boundary
+  layer to the control layer and from the control layer to
+  the data / shared layers - no cycles. Client and server
+  packages never depend on each other: they share only the
+  common.* packages and talk only through OCSF messages.
+  The controls reach the screens only through view interfaces
+  that the control layer declares (Dependency Inversion).
+  Only the server data layer (server.dao) uses JDBC.
+end note
+@enduml

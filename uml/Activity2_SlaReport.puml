@@ -1,0 +1,64 @@
+@startuml
+skinparam conditionStyle diamond
+
+|ReportScheduler (Controller)|
+|ReportControl (Controller)|
+|ReportScheduler (Controller)|
+start
+
+if () then ([Automatic Month-End or Downtime Recovery])
+  |ReportScheduler (Controller)|
+  :Detect Month-End Boundary or Missed Generation After Server Downtime & Select Target Month;
+  :Start Generation Within 5 Min of Month End or Server Start;
+else ([On-Demand Past Month])
+  |System Administrator (Actor)|
+  :Select Past Month & Request SLA Report on AdminReportUI;
+  |ReportControl (Controller)|
+  :Verify System Administrator Role via AuthControl;
+  if () then ([Unauthorized])
+    :Log Unauthorized Request in Audit Log;
+    |System Administrator (Actor)|
+    :Display Access Denied Alert;
+    stop
+  else ([Authorized])
+  endif
+endif
+
+|ReportControl (Controller)|
+:Look Up Existing SLA Report for Target Month;
+
+if () then ([Report Already Exists])
+  :Load Existing SLA Report;
+else ([No Existing Report])
+  :Query Closed Events & Last Task Closure Timestamps for Target Month (Non-Blocking Execution);
+  if () then ([No Closed Events in Target Month])
+    :Create Empty SLA Report Marked "No Closed Events";
+  else ([Closed Events Found])
+    :Calculate Average Elapsed Time from Event Opening to Last Task Closure (1s Accuracy) Grouped by Event Type;
+  endif
+  :Save SLA Report to Database;
+endif
+
+fork
+  :Record Report Generation or Request in Audit Log;
+fork again
+  :Make Report Available & Notify System Administrator;
+end fork
+
+|System Administrator (Actor)|
+:Request to Open SLA Report on AdminReportUI;
+
+|ReportControl (Controller)|
+:Verify Active Admin Session & Permissions via AuthControl;
+
+if () then ([Unauthorized])
+  :Log Unauthorized Access Attempt in Audit Log;
+  |System Administrator (Actor)|
+  :Display Access Denied Alert;
+  stop
+else ([Authorized])
+  |System Administrator (Actor)|
+  :Display SLA Compliance Report Grouped by Event Type on AdminReportUI;
+  stop
+endif
+@enduml

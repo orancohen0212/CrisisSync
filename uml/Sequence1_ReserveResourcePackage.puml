@@ -1,0 +1,349 @@
+@startuml
+title Sequence 1 - Reserve Resource Package (incl. Race Condition, Cancellation, Completion)
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+
+actor Dispatcher
+actor "Field Commander" as FieldCommander
+boundary "dispatcherUI : DispatcherUI" as DUI
+boundary "fieldCommanderUI : FieldCommanderUI" as FUI
+control "dispatchCtrl : DispatchClientControl" as DC
+entity "request : ProtocolMessage" as REQ
+control "client : CrisisSyncClient" as CL
+control "rivalClient : CrisisSyncClient" as RCL
+control "server : CrisisSyncServer" as SRV
+control "conn : ConnectionToClient" as CONN
+entity "conflictMsg : ProtocolMessage" as CONF
+boundary "monitorUI : ServerMonitorUI" as MON
+control "reservationCtrl : ReservationControl" as RES
+control "taskCtrl : TaskLifecycleControl" as TLC
+control "resourceCtrl : ResourceControl" as RSC
+control "authCtrl : AuthControl" as AUTH
+boundary "txManager : TransactionManager" as TX
+entity "task : Task" as TASK
+entity "requiredPackage : ResourcePackage" as PKG
+entity "dependentTask : Task" as DEP
+boundary "resourceDAO : ResourceDAO" as RDAO
+boundary "eventTaskDAO : EventTaskDAO" as ETDAO
+boundary "auditLogDAO : AuditLogDAO" as ADAO
+
+' =====================================================================
+alt (a) Successful reservation + live update to all connected clients
+
+  Dispatcher -> DUI ++ : onReservePackageClicked(taskId, resourceIds)
+  DUI -> DC ++ : submitManualReservation(taskId, resourceIds)
+  create REQ
+  DC -> REQ : <<create>>\n(action = RESERVE_PACKAGE)
+  DC -> CL ++ : sendRequest(message)
+  CL -> CL : sendToServer(msg)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate DC
+  deactivate DUI
+
+  SRV -> RES ++ : reservePackageManual(taskId, resourceIds, dispatcherId)
+  RES -> AUTH ++ : verifyUserRole(dispatcherId, UserRole.DISPATCHER)
+  return isAuthorized
+  break isAuthorized = false
+    RES -> ADAO : insertAuditEntry(dispatcherId, "UNAUTHORIZED_RESERVATION", taskId, details)
+    note right of RES : Server returns an error ProtocolMessage via\nconn.sendToClient(msg); DispatcherUI shows the\nerror (same reply path as the conflict in (b))
+  end
+
+  RES -> TX ++ : beginTransaction()
+  return
+  RES -> ETDAO ++ : findTaskForUpdate(taskId)
+  note right of ETDAO : SELECT ... FOR UPDATE on the task row -\nno one can cancel the task until commit / rollback
+  return task
+  RES -> TASK ++ : canBeReserved()
+  return isReady
+  break isReady = false (task was cancelled or is already Active)
+    RES -> TX : rollbackTransaction()
+    note right of RES : Error reply to the Dispatcher - same path as (b)
+  end
+  RES -> ETDAO ++ : findPackageForTask(taskId)
+  return requiredPackage
+  RES -> RDAO ++ : findResourcesByIds(resourceIds)
+  return requestedResources
+  RES -> PKG ++ : isSatisfiedBy(requestedResources)
+  note right of PKG : Requested resources match the required types, roles\nand quantities exactly (nothing missing, nothing extra),\nincluding exactly one FIELD_COMMANDER
+  return isComplete
+  break isComplete = false (the request does not cover the task's whole package)
+    RES -> TX : rollbackTransaction()
+    note right of RES : Error reply to the Dispatcher - same path as (b);\nthe task stays Ready, so the selection can be fixed
+  end
+
+  RES -> RDAO ++ : lockAndReserveResources(resourceIds, taskId)
+  note right of RDAO
+    Pessimistic locking (same JDBC transaction as the task lock):
+    SELECT ... FOR UPDATE on every resource row of the package.
+    All rows AVAILABLE -> UPDATE status = RESERVED,
+    INSERT one ResourceReservation per resource and set
+    the reserved FIELD_COMMANDER as the task's commander.
+    Any row unavailable -> returns false (nothing is reserved).
+  end note
+  return true
+  RES -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.ACTIVE)
+  return true
+  RES -> TX ++ : commitTransaction()
+  return
+  RES -> ADAO ++ : insertAuditEntry(dispatcherId, "RESERVE_PACKAGE", taskId, details)
+  return
+  return true
+
+  SRV -> MON ++ : appendConcurrencyLog(entry)
+  return
+  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
+  SRV -> SRV : sendToAllClients(msg)
+  SRV ->> CL : handleMessageFromServer(msg)
+  note right of CL : Delivered to every connected client\n(other Dispatcher / Field Commander stations too)
+  deactivate SRV
+  deactivate SRV
+
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(message)
+  DC -> DUI ++ : refreshView()
+  return
+  DC -> DUI ++ : showAlert("Reservation", "Package reserved - task is Active", false)
+  return
+  deactivate DC
+  deactivate CL
+
+' =====================================================================
+else (b) Race Condition - two stations reserve the same resource at the same time
+
+  Dispatcher -> DUI ++ : onReservePackageClicked(taskId, resourceIds)
+  DUI -> DC ++ : submitManualReservation(taskId, resourceIds)
+  DC -> CL ++ : sendRequest(message)
+  par simultaneous requests (each client is served on its own OCSF thread)
+    RCL ->> SRV : handleMessageFromClient(msg, client)
+  else
+    CL ->> SRV : handleMessageFromClient(msg, client)
+  end
+  deactivate CL
+  deactivate DC
+  deactivate DUI
+
+  ref over SRV, RES, AUTH, TX, TASK, PKG, RDAO, ETDAO, ADAO
+    rivalClient's thread gets the row locks first:
+    successful reservation exactly as in (a),
+    commitTransaction() + broadcastStatusUpdate(updateMsg)
+  end ref
+
+  activate SRV
+  SRV -> RES ++ : reservePackageManual(taskId, resourceIds, dispatcherId)
+  RES -> AUTH ++ : verifyUserRole(dispatcherId, UserRole.DISPATCHER)
+  return true
+  RES -> TX ++ : beginTransaction()
+  return
+  RES -> ETDAO ++ : findTaskForUpdate(taskId)
+  note right of ETDAO : SELECT ... FOR UPDATE on the task row -\nno one can cancel the task until commit / rollback
+  return task
+  RES -> TASK ++ : canBeReserved()
+  return true
+  RES -> ETDAO ++ : findPackageForTask(taskId)
+  return requiredPackage
+  RES -> RDAO ++ : findResourcesByIds(resourceIds)
+  return requestedResources
+  RES -> PKG ++ : isSatisfiedBy(requestedResources)
+  return true
+  RES -> RDAO ++ : lockAndReserveResources(resourceIds, taskId)
+  note right of RDAO : Waits on the FOR UPDATE row lock until the\nrival commits; the row is now RESERVED
+  return false
+  RES -> TX ++ : rollbackTransaction()
+  return
+  RES -> ADAO ++ : insertAuditEntry(dispatcherId, "RESERVATION_CONFLICT", taskId, details)
+  return
+  return false
+
+  SRV -> MON ++ : appendConcurrencyLog(entry)
+  note right of MON : Logs the winning client\nand the blocked client
+  return
+  SRV -> RSC ++ : getResourceStatuses(resourceIds)
+  RSC -> RDAO ++ : findResourcesByIds(resourceIds)
+  note right of RDAO : Every requested resource of the package -\nequipment and personnel (e.g. a medic or the field commander)
+  return requestedResources
+  return currentStatuses
+  create CONF
+  SRV -> CONF : <<create>>\n(action = CONFLICT_ERROR, success = false,\npayload = currentStatuses)
+  SRV -> CONN ++ : sendToClient(msg)
+  CONN ->> CL : handleMessageFromServer(msg)
+  deactivate CONN
+  deactivate SRV
+
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(message)
+  DC -> DUI ++ : refreshView()
+  note right of DUI : Shows the current resource statuses from the\nconflict reply (no broadcast is needed - in TEST-03\nthe resource may have been taken long before)
+  return
+  DC -> DUI ++ : showConflictAlert(message)
+  return
+  deactivate DC
+  deactivate CL
+  note over DUI : The task stays Ready, so the Dispatcher can retry\nwhen a resource is released (TEST-03).
+
+' =====================================================================
+else (c) Task cancellation
+
+  Dispatcher -> DUI ++ : onPreviewCancelTaskClicked(taskId)
+  DUI -> DC ++ : previewTaskCancellation(taskId)
+  DC -> CL ++ : sendRequest(message)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate DC
+  deactivate DUI
+  SRV -> TLC ++ : previewTaskCancellation(taskId)
+  TLC -> ETDAO ++ : findAllDependentTasks(taskId)
+  return dependentTasks
+  return affectedTasks
+  SRV -> CONN ++ : sendToClient(msg)
+  CONN ->> CL : handleMessageFromServer(msg)
+  deactivate CONN
+  deactivate SRV
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(message)
+  DC -> DUI ++ : showAlert("Cancel Task", "Tasks to cancel: " + affectedTasks.size(), false)
+  return
+  note right of DUI : The Dispatcher's next click is the confirmation
+  deactivate DC
+  deactivate CL
+
+  Dispatcher -> DUI ++ : onCancelTaskClicked(taskId)
+  DUI -> DC ++ : submitTaskCancellation(taskId)
+  DC -> CL ++ : sendRequest(message)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate DC
+  deactivate DUI
+  SRV -> TLC ++ : cancelTaskAndCascade(taskId, dispatcherId)
+  TLC -> AUTH ++ : verifyUserRole(dispatcherId, UserRole.DISPATCHER)
+  return true
+  TLC -> TX ++ : beginTransaction()
+  return
+  TLC -> ETDAO ++ : findTaskForUpdate(taskId)
+  note right of ETDAO : SELECT ... FOR UPDATE on the task row - a parallel\nreservation or completion of the same task waits, then\nsees the new state (all flows lock the task first, then the\nresources: same lock order). If MySQL still detects a\ndeadlock it rolls one transaction back -> conflict reply
+  return task
+  TLC -> TASK ++ : isInFinalState()
+  return isFinal
+  break isFinal = true (task already Completed or Cancelled)
+    TLC -> TX : rollbackTransaction()
+    note right of TLC : Error reply to the Dispatcher - same path as (b)
+  end
+  TLC -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.CANCELLED)
+  return true
+  TLC -> ETDAO ++ : findAllDependentTasks(taskId)
+  note right of ETDAO : Direct and indirect dependents,\nordered by ascending taskId
+  return dependentTasks
+  loop for each dependentTaskId
+    TLC -> ETDAO ++ : findTaskForUpdate(dependentTaskId)
+    return dependentTask
+    TLC -> DEP ++ : isInFinalState()
+    return isFinal
+    opt isFinal = false
+      TLC -> ETDAO ++ : updateTaskStatus(dependentTaskId, TaskStatus.CANCELLED)
+      return true
+    end
+  end
+  note right of TLC : A dependent that was completed in parallel is\nlocked and skipped - never COMPLETED -> CANCELLED
+  loop for each cancelledTaskId (the task + every dependent cancelled above)
+    TLC -> RDAO ++ : releaseResourcesByTask(cancelledTaskId)
+    return releasedCount
+  end
+  note right of TLC : Lock order in every flow: the flow's own task first, then\nthe other tasks by ascending taskId, resource rows last.\nA rare remaining deadlock is rolled back by MySQL -> conflict reply
+  TLC -> TX ++ : commitTransaction()
+  return
+  TLC -> ADAO ++ : insertAuditEntry(dispatcherId, "CANCEL_TASK", taskId, details)
+  return
+  return cancelledCount
+  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
+  SRV -> SRV : sendToAllClients(msg)
+  SRV ->> CL : handleMessageFromServer(msg)
+  deactivate SRV
+  deactivate SRV
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(message)
+  DC -> DUI ++ : refreshView()
+  return
+  deactivate DC
+  deactivate CL
+
+' =====================================================================
+else (d) Task completion report and resource release
+  note over FUI, CL : Client-side lifelines here run on the Field Commander's station
+
+  FieldCommander -> FUI ++ : onReportCompletionClicked(taskId)
+  FUI -> DC ++ : submitTaskCompletion(taskId)
+  DC -> CL ++ : sendRequest(message)
+  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  deactivate CL
+  deactivate DC
+  deactivate FUI
+
+  SRV -> TLC ++ : reportTaskCompletion(taskId, commanderId)
+  TLC -> AUTH ++ : verifyAssignedCommander(commanderId, taskId)
+  AUTH -> ETDAO ++ : findTaskCommander(taskId)
+  return commander
+  return isAssigned
+  break isAssigned = false
+    TLC -> ADAO : insertAuditEntry(commanderId, "UNAUTHORIZED_COMPLETION", taskId, details)
+    note right of TLC : Error reply to the Field Commander\n(same reply path as the conflict in (b))
+  end
+  TLC -> TX ++ : beginTransaction()
+  return
+  TLC -> ETDAO ++ : findTaskForUpdate(taskId)
+  note right of ETDAO : Locks the task row - a parallel cancellation\nwaits until this transaction ends
+  return task
+  TLC -> TASK ++ : canBeCompleted()
+  return isActive
+  break isActive = false (task was cancelled meanwhile)
+    TLC -> TX : rollbackTransaction()
+    note right of TLC : Error reply to the Field Commander -\nno CANCELLED -> COMPLETED transition
+  end
+  TLC -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.COMPLETED)
+  return true
+  TLC -> TLC ++ : promoteUnblockedDependentTasks(completedTaskId)
+  TLC -> ETDAO ++ : findDependentTasks(taskId)
+  note right of ETDAO : Ordered by ascending taskId - the same lock\norder as the cancellation in (c)
+  return dependentTasks
+  loop for each dependentTaskId
+    TLC -> ETDAO ++ : findTaskForUpdate(dependentTaskId)
+    note right of ETDAO
+      Two parallel completions of prerequisites of the same
+      task wait for each other on this row lock. Transactions
+      run at READ COMMITTED, so the check below sees every
+      completion committed before the lock was granted:
+      the last prerequisite to finish always promotes the task.
+    end note
+    return dependentTask
+    TLC -> DEP ++ : isBlocked()
+    return isBlocked
+    TLC -> ETDAO ++ : areAllPrerequisitesCompleted(dependentTaskId)
+    return allCompleted
+    opt isBlocked and allCompleted
+      TLC -> ETDAO ++ : updateTaskStatus(dependentTaskId, TaskStatus.READY)
+      return true
+    end
+  end
+  return promotedTasks
+  TLC -> RDAO ++ : releaseResourcesByTask(taskId)
+  note right of RDAO : Sets releasedAt on the active ResourceReservations\nand returns every resource to AVAILABLE
+  return releasedCount
+  TLC -> TX ++ : commitTransaction()
+  return
+  TLC -> ADAO ++ : insertAuditEntry(commanderId, "REPORT_COMPLETION", taskId, details)
+  return
+  return true
+
+  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
+  SRV -> SRV : sendToAllClients(msg)
+  SRV ->> CL : handleMessageFromServer(msg)
+  deactivate SRV
+  deactivate SRV
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(message)
+  DC -> FUI ++ : refreshView()
+  return
+  note right of DC : On the Dispatcher stations the same push calls\ndispatcherUI.refreshView() (task Completed,\nresources Available, dependent tasks Ready)
+  deactivate DC
+  deactivate CL
+end
+@enduml

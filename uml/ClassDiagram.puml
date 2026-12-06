@@ -1,0 +1,876 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+hide empty methods
+hide empty fields
+
+' =========================================================
+' 1. ENUMERATIONS
+' =========================================================
+enum UserRole {
+  SYSTEM_ADMIN
+  LOGISTICS_OFFICER
+  DISPATCHER
+  FIELD_COMMANDER
+  FIELD_CREW
+}
+
+enum PersonnelRole {
+  MEDIC
+  HEAVY_EQUIPMENT_OPERATOR
+  FIREFIGHTER
+  HAZMAT_SPECIALIST
+  RESCUER
+  FIELD_COMMANDER
+}
+
+enum EquipmentType {
+  AMBULANCE
+  FIRE_TRUCK
+  BULLDOZER
+  DECONTAMINATION_TENT
+  GENERATOR
+}
+
+enum EquipmentStatus {
+  AVAILABLE
+  RESERVED
+  OUT_OF_SERVICE
+}
+
+enum PersonnelStatus {
+  AVAILABLE
+  RESERVED
+  UNAVAILABLE
+}
+
+enum EventType {
+  BUILDING_COLLAPSE
+  FIRE
+  ROAD_ACCIDENT
+  HAZMAT_LEAK
+  NATURAL_DISASTER
+}
+
+enum EventStatus {
+  OPEN
+  CLOSED
+  CANCELLED
+}
+
+enum TaskStatus {
+  BLOCKED
+  READY
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ReportType {
+  SLA_COMPLIANCE
+  RESOURCE_UTILIZATION
+}
+
+enum MessageAction {
+  LOGIN
+  MANAGE_USER
+  LOAD_INITIAL_DATASET
+  OPEN_EVENT
+  ADD_TASK
+  UPDATE_DEPENDENCIES
+  CANCEL_EVENT
+  CLOSE_EVENT
+  GET_EVENT_HISTORY
+  GET_EVENT_DETAILS
+  GET_EQUIPMENT
+  UPDATE_EQUIPMENT
+  TRANSFER_EQUIPMENT
+  REPORT_MALFUNCTION
+  UPDATE_PERSONNEL_AVAILABILITY
+  RESERVE_PACKAGE
+  AUTO_ALLOCATE
+  REPLACE_RESOURCE
+  PREVIEW_CANCEL_TASK
+  CANCEL_TASK
+  REPORT_COMPLETION
+  GET_TASK_DETAILS
+  GENERATE_REPORT
+  VIEW_REPORT
+  BROADCAST_UPDATE
+  CONFLICT_ERROR
+}
+
+' =========================================================
+' 2. INFRASTRUCTURE BASE CLASSES (OCSF keeps its library signatures)
+' =========================================================
+abstract class JavaFxView <<boundary>> {
+  # stageTitle : String
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + {abstract} refreshView() : void
+}
+
+abstract class AbstractClient <<control>> {
+  # host : String
+  # port : int
+  + openConnection() : void
+  + sendToServer(msg : Object) : void
+  # {abstract} handleMessageFromServer(msg : Object) : void
+}
+
+abstract class AbstractServer <<control>> {
+  # port : int
+  + listen() : void
+  + sendToAllClients(msg : Object) : void
+  # {abstract} handleMessageFromClient(msg : Object, client : ConnectionToClient) : void
+  # clientConnected(client : ConnectionToClient) : void
+  # clientDisconnected(client : ConnectionToClient) : void
+}
+
+class ConnectionToClient <<control>> {
+  - clientHost : String
+  + sendToClient(msg : Object) : void
+  + close() : void
+}
+
+abstract class JdbcBaseDAO <<boundary>> {
+  # connectionUrl : String
+  # executeQuery(sql : String, params : List<Object>) : ResultSet
+  # executeUpdate(sql : String, params : List<Object>) : int
+}
+
+interface TransactionManager <<boundary>> {
+  + beginTransaction() : void
+  + commitTransaction() : void
+  + rollbackTransaction() : void
+}
+
+class JdbcTransactionManager <<boundary>> {
+  - connection : Connection
+  + getActiveConnection() : Connection
+}
+
+' =========================================================
+' 3. BOUNDARY CLASSES (UI, DAO, EXTERNAL ADAPTER)
+' =========================================================
+class LoginUI <<boundary>> {
+  - usernameField : String
+  - serverIp : String
+  - serverPort : int
+  + onLoginClicked(username : String, password : String, serverIp : String, serverPort : int) : void
+  + displayAuthError(reason : String) : void
+  + refreshView() : void
+}
+
+class DispatcherUI <<boundary>> {
+  - selectedEventId : int
+  + displayLiveEventBoard(board : EventBoardViewData) : void
+  + onOpenEventClicked(name : String, type : EventType, location : String) : void
+  + onAddTaskWithDependenciesClicked(eventId : int, taskName : String, estimatedDurationMinutes : int, prerequisiteIds : List<Integer>) : void
+  + onUpdateTaskDependenciesClicked(taskId : int, newPrerequisiteIds : List<Integer>) : void
+  + onReservePackageClicked(taskId : int, resourceIds : List<Integer>) : void
+  + onAutoAllocateClicked(taskId : int, criteria : String) : void
+  + onReplaceFaultyResourceClicked(taskId : int, faultyResourceId : int, replacementResourceId : int) : void
+  + onPreviewCancelTaskClicked(taskId : int) : void
+  + onCancelTaskClicked(taskId : int) : void
+  + onCancelEventClicked(eventId : int) : void
+  + onCloseEventClicked(eventId : int) : void
+  + showConflictAlert(message : String) : void
+  + refreshView() : void
+}
+
+class FieldCommanderUI <<boundary>> {
+  - assignedEventId : int
+  + displayAssignedTasks(tasks : List<TaskViewData>) : void
+  + onReportCompletionClicked(taskId : int) : void
+  + onReportMalfunctionClicked(equipmentId : int) : void
+  + refreshView() : void
+}
+
+class AdminReportUI <<boundary>> {
+  - selectedMonth : String
+  + onGenerateSlaReportClicked(month : String) : void
+  + onViewReportClicked(reportType : ReportType, month : String) : void
+  + displaySlaReport(report : SlaReportViewData) : void
+  + onViewEventHistoryClicked(filters : Map<String, String>) : void
+  + displayEventHistory(events : List<EventSummaryViewData>) : void
+  + onViewEventDetailsClicked(eventId : int) : void
+  + displayEventDetails(details : EventDetailsViewData) : void
+  + onManageUserClicked(username : String, role : UserRole, active : boolean) : void
+  + onLoadInitialDataClicked(filePath : String) : void
+  + refreshView() : void
+}
+
+class LogisticsUI <<boundary>> {
+  - selectedEquipmentId : int
+  + displayEquipmentTable(rows : List<EquipmentRowViewData>) : void
+  + onUpdateEquipmentStatusClicked(equipmentId : int, status : EquipmentStatus, stationId : int, expectedVersion : int) : void
+  + onTransferEquipmentClicked(equipmentId : int, targetStationId : int) : void
+  + onUpdatePersonnelAvailabilityClicked(personnelId : int, status : PersonnelStatus) : void
+  + refreshView() : void
+}
+
+class FieldCrewUI <<boundary>> {
+  - activeShift : boolean
+  + onToggleShiftAvailabilityClicked(available : boolean) : void
+  + onViewAssignedTaskClicked() : void
+  + displayAssignedTaskDetails(task : TaskViewData) : void
+  + onReportEquipmentMalfunctionClicked(equipmentId : int) : void
+  + refreshView() : void
+}
+
+class ServerMonitorUI <<boundary>> {
+  - connectedClientsCount : int
+  + updateConnectedClientsTable(rows : List<ClientConnectionViewData>) : void
+  + appendConcurrencyLog(entry : String) : void
+}
+
+' ---- DAO interfaces: the server controllers depend only on these
+interface UserDAO <<boundary>> {
+  + findByUsername(username : String) : User
+  + saveUser(user : User) : boolean
+}
+
+interface ResourceDAO <<boundary>> {
+  + findAllEquipment() : List<Equipment>
+  + findResourcesByIds(resourceIds : List<Integer>) : List<Resource>
+  + lockAndReserveResources(resourceIds : List<Integer>, taskId : int) : boolean
+  + swapReservedResource(taskId : int, faultyResourceId : int, replacementResourceId : int) : boolean
+  + updateEquipmentStatusOptimistic(equipmentId : int, status : EquipmentStatus, stationId : int, expectedVersion : int) : int
+  + releaseResourcesByTask(taskId : int) : int
+  + findAvailableResourcesByCriteria(criteria : String) : List<Resource>
+  + findReservationsOverlappingMonth(targetMonth : String) : List<ResourceReservation>
+  + findReservationsByEvent(eventId : int) : List<ResourceReservation>
+}
+
+interface EventTaskDAO <<boundary>> {
+  + saveEvent(event : EmergencyEvent) : int
+  + saveTaskAndDependencies(task : Task, prerequisiteIds : List<Integer>) : int
+  + updateTaskDependencies(taskId : int, newPrerequisiteIds : List<Integer>) : boolean
+  + updateTaskStatus(taskId : int, status : TaskStatus) : boolean
+  + findTaskForUpdate(taskId : int) : Task
+  + findTaskCommander(taskId : int) : Personnel
+  + areAllPrerequisitesCompleted(taskId : int) : boolean
+  + findDependentTasks(taskId : int) : List<Task>
+  + findAllDependentTasks(taskId : int) : List<Task>
+  + findPackageForTask(taskId : int) : ResourcePackage
+  + findActiveTaskByPersonnel(personnelId : int) : Task
+  + findEventWithTasks(eventId : int) : EmergencyEvent
+  + findClosedEventsInMonth(targetMonth : String) : List<EmergencyEvent>
+  + findEventHistory(filters : Map<String, String>) : List<EmergencyEvent>
+}
+
+interface ReportDAO <<boundary>> {
+  + saveReport(report : ManagementReport) : int
+  + findReportByTypeAndMonth(type : ReportType, targetMonth : String) : ManagementReport
+}
+
+interface AuditLogDAO <<boundary>> {
+  + insertAuditEntry(actorUserId : int, actionType : String, targetId : int, details : String) : void
+  + findAuditHistoryByEvent(eventId : int) : List<AuditLogEntry>
+}
+
+' ---- JDBC implementations (MySQL)
+class JdbcUserDAO <<boundary>>
+class JdbcResourceDAO <<boundary>>
+class JdbcEventTaskDAO <<boundary>>
+class JdbcReportDAO <<boundary>>
+class JdbcAuditLogDAO <<boundary>>
+
+' ---- external settlement gateway
+interface SettlementGateway <<boundary>> {
+  + submitSettlementRequest(eventId : int, totalCost : double) : String
+}
+
+class BillingGatewayAdapter <<boundary>> {
+  - endpointUrl : String
+  - simulateRejection : boolean
+  + submitSettlementRequest(eventId : int, totalCost : double) : String
+}
+
+' ---- view interfaces: declared by the control layer, implemented by the screens
+interface AuthView <<boundary>> {
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + displayAuthError(reason : String) : void
+}
+
+interface DispatchView <<boundary>> {
+  + refreshView() : void
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + showConflictAlert(message : String) : void
+  + displayLiveEventBoard(board : EventBoardViewData) : void
+}
+
+interface TaskBoardView <<boundary>> {
+  + refreshView() : void
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + displayAssignedTasks(tasks : List<TaskViewData>) : void
+}
+
+interface InventoryView <<boundary>> {
+  + refreshView() : void
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + displayEquipmentTable(rows : List<EquipmentRowViewData>) : void
+}
+
+interface CrewTaskView <<boundary>> {
+  + refreshView() : void
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + displayAssignedTaskDetails(task : TaskViewData) : void
+}
+
+interface ReportView <<boundary>> {
+  + refreshView() : void
+  + showAlert(title : String, message : String, isError : boolean) : void
+  + displaySlaReport(report : SlaReportViewData) : void
+  + displayEventHistory(events : List<EventSummaryViewData>) : void
+  + displayEventDetails(details : EventDetailsViewData) : void
+}
+
+interface ServerMonitorView <<boundary>> {
+  + updateConnectedClientsTable(rows : List<ClientConnectionViewData>) : void
+  + appendConcurrencyLog(entry : String) : void
+}
+
+' ---- view data: built by the controls from the server reply, so screens never receive entities
+class EventBoardViewData <<boundary>> {
+  - eventId : int
+  - eventName : String
+  - eventType : EventType
+  - progressPercent : double
+  - tasks : List<TaskViewData>
+}
+
+class TaskViewData <<boundary>> {
+  - taskId : int
+  - taskName : String
+  - status : TaskStatus
+  - prerequisiteIds : List<Integer>
+  - assignedResources : List<String>
+}
+
+class EquipmentRowViewData <<boundary>> {
+  - equipmentId : int
+  - equipmentType : EquipmentType
+  - status : EquipmentStatus
+  - engineHours : int
+  - lastStatusUpdate : LocalDateTime
+  - stationId : int
+  - version : int
+}
+
+class SlaReportViewData <<boundary>> {
+  - targetMonth : String
+  - hasClosedEvents : boolean
+  - avgSecondsByEventType : Map<EventType, Long>
+}
+
+class EventSummaryViewData <<boundary>> {
+  - eventId : int
+  - eventName : String
+  - eventType : EventType
+  - status : EventStatus
+}
+
+class EventDetailsViewData <<boundary>> {
+  - eventId : int
+  - eventName : String
+  - status : EventStatus
+  - progressPercent : double
+  - tasks : List<TaskViewData>
+  - auditLines : List<String>
+}
+
+class ClientConnectionViewData <<boundary>> {
+  - hostName : String
+  - ipAddress : String
+  - connected : boolean
+}
+
+' =========================================================
+' 4. CONTROL CLASSES (CLIENT & SERVER)
+' =========================================================
+class CrisisSyncClient <<control>> {
+  - connected : boolean
+  + connectToServer(host : String, port : int) : void
+  + sendRequest(message : ProtocolMessage) : void
+  # handleMessageFromServer(msg : Object) : void
+}
+
+class AuthClientControl <<control>> {
+  - activeUserId : int
+  - activeUserRole : UserRole
+  + login(username : String, password : String, serverIp : String, serverPort : int) : void
+  + logout() : void
+  + handleAuthResponse(message : ProtocolMessage) : void
+}
+
+class DispatchClientControl <<control>> {
+  + openEvent(name : String, type : EventType, location : String) : void
+  + addTaskWithDependencies(eventId : int, taskName : String, estimatedDurationMinutes : int, prerequisiteIds : List<Integer>) : void
+  + updateTaskDependencies(taskId : int, newPrerequisiteIds : List<Integer>) : void
+  + submitManualReservation(taskId : int, resourceIds : List<Integer>) : void
+  + submitAutoAllocation(taskId : int, criteria : String) : void
+  + submitResourceReplacement(taskId : int, faultyResourceId : int, replacementResourceId : int) : void
+  + previewTaskCancellation(taskId : int) : void
+  + submitTaskCompletion(taskId : int) : void
+  + submitTaskCancellation(taskId : int) : void
+  + cancelEvent(eventId : int) : void
+  + closeEvent(eventId : int) : void
+  + handleServerPushUpdate(message : ProtocolMessage) : void
+}
+
+class ResourceClientControl <<control>> {
+  + fetchAllEquipment() : void
+  + updateEquipmentStatus(equipmentId : int, status : EquipmentStatus, stationId : int, expectedVersion : int) : void
+  + transferEquipment(equipmentId : int, targetStationId : int) : void
+  + updatePersonnelAvailability(personnelId : int, status : PersonnelStatus) : void
+  + reportEquipmentMalfunction(equipmentId : int) : void
+  + fetchAssignedTaskDetails() : void
+  + handleResourcePushUpdate(message : ProtocolMessage) : void
+}
+
+class ReportClientControl <<control>> {
+  + requestSlaReport(targetMonth : String) : void
+  + viewReport(type : ReportType, targetMonth : String) : void
+  + fetchEventHistory(filters : Map<String, String>) : void
+  + fetchEventDetails(eventId : int) : void
+  + submitInitialDataLoad(filePath : String) : void
+  + manageUser(username : String, role : UserRole, active : boolean) : void
+  + handleReportResponse(message : ProtocolMessage) : void
+}
+
+class CrisisSyncServer <<control>> {
+  - activeConnections : Map<Integer, ConnectionToClient>
+  # handleMessageFromClient(msg : Object, client : ConnectionToClient) : void
+  + broadcastStatusUpdate(updateMsg : ProtocolMessage) : void
+  # clientConnected(client : ConnectionToClient) : void
+  # clientDisconnected(client : ConnectionToClient) : void
+}
+
+class AuthControl <<control>> {
+  + authenticateUser(username : String, password : String) : User
+  + verifyUserRole(userId : int, requiredRole : UserRole) : boolean
+  + verifyAssignedCommander(commanderId : int, taskId : int) : boolean
+  + manageUser(user : User, adminId : int) : boolean
+}
+
+class EventControl <<control>> {
+  + openEvent(name : String, type : EventType, location : String, dispatcherId : int) : EmergencyEvent
+  + addTaskWithDependencies(eventId : int, task : Task, prerequisiteIds : List<Integer>) : boolean
+  + updateTaskDependencies(taskId : int, newPrerequisiteIds : List<Integer>, dispatcherId : int) : boolean
+  + validateDagNoCycles(eventId : int, fromTaskId : int, toTaskId : int) : boolean
+  + cancelEvent(eventId : int, dispatcherId : int) : void
+  + calculateOperatingCost(eventId : int) : double
+  + closeEventWithSettlement(eventId : int, dispatcherId : int) : boolean
+  + getEventHistory(filters : Map<String, String>) : List<EmergencyEvent>
+  + getEventDetails(eventId : int, adminId : int) : EmergencyEvent
+}
+
+class ReservationControl <<control>> {
+  - maxAutoRetryAttempts : int
+  + reservePackageManual(taskId : int, resourceIds : List<Integer>, dispatcherId : int) : boolean
+  + autoAllocatePackage(taskId : int, criteria : String, dispatcherId : int) : boolean
+  + replaceFaultyResource(taskId : int, faultyResourceId : int, replacementResourceId : int, dispatcherId : int) : boolean
+}
+
+class TaskLifecycleControl <<control>> {
+  + previewTaskCancellation(taskId : int) : List<Task>
+  + cancelTaskAndCascade(taskId : int, dispatcherId : int) : int
+  + reportTaskCompletion(taskId : int, commanderId : int) : boolean
+  + promoteUnblockedDependentTasks(completedTaskId : int) : List<Task>
+  + getAssignedTaskForPersonnel(personnelId : int) : Task
+}
+
+class ResourceControl <<control>> {
+  + getAllEquipment() : List<Equipment>
+  + getResourceStatuses(resourceIds : List<Integer>) : List<Resource>
+  + updateEquipmentStatus(equipmentId : int, status : EquipmentStatus, stationId : int, expectedVersion : int, actorId : int) : boolean
+  + transferEquipment(equipmentId : int, targetStationId : int, officerId : int) : boolean
+  + reportEquipmentMalfunction(equipmentId : int, reporterId : int) : void
+  + updatePersonnelAvailability(personnelId : int, status : PersonnelStatus, actorId : int) : boolean
+}
+
+class ReportControl <<control>> {
+  + generateReportOnDemand(type : ReportType, targetMonth : String, adminId : int) : ManagementReport
+  + generateScheduledMonthlyReports(targetMonth : String) : List<ManagementReport>
+  + viewReport(type : ReportType, targetMonth : String, adminId : int) : ManagementReport
+}
+
+class ReportScheduler <<control>> {
+  - checkIntervalSeconds : int
+  + startMonthlyWatch() : void
+  + detectMonthEndOrMissedRun() : String
+  + triggerScheduledGeneration(targetMonth : String) : void
+}
+
+class DataLoaderControl <<control>> {
+  + loadInitialDataset(filePath : String, adminId : int) : int
+}
+
+' =========================================================
+' 5. DESIGN PATTERNS (STRATEGY + SIMPLE FACTORY)
+' =========================================================
+abstract class AllocationStrategy <<control>> {
+  + {abstract} selectBestResources(requiredPackage : ResourcePackage, availableResources : List<Resource>, eventLocation : String) : List<Resource>
+}
+
+class NearestLocationStrategy <<control>> {
+  + selectBestResources(requiredPackage : ResourcePackage, availableResources : List<Resource>, eventLocation : String) : List<Resource>
+}
+
+class BalancedUtilizationStrategy <<control>> {
+  + selectBestResources(requiredPackage : ResourcePackage, availableResources : List<Resource>, eventLocation : String) : List<Resource>
+}
+
+abstract class ReportGenerator <<control>> {
+  + {abstract} buildReport(targetMonth : String) : ManagementReport
+}
+
+class SlaReportGenerator <<control>> {
+  + SlaReportGenerator(eventTaskDAO : EventTaskDAO)
+  + buildReport(targetMonth : String) : ManagementReport
+}
+
+class UtilizationReportGenerator <<control>> {
+  + UtilizationReportGenerator(resourceDAO : ResourceDAO)
+  + buildReport(targetMonth : String) : ManagementReport
+}
+
+class ReportGeneratorFactory <<control>> {
+  + createGenerator(type : ReportType) : ReportGenerator
+}
+
+' =========================================================
+' 6. ENTITY CLASSES
+' =========================================================
+class User <<entity>> {
+  - userId : int
+  - username : String
+  - passwordHash : String
+  - role : UserRole
+}
+
+abstract class Resource <<entity>> {
+  # resourceId : int
+  # currentStationId : int
+  # currentLocation : String
+  # version : int
+  + isAvailable() : boolean
+}
+
+class Equipment <<entity>> {
+  - equipmentType : EquipmentType
+  - status : EquipmentStatus
+  - engineHours : int
+  - lastStatusUpdate : LocalDateTime
+  + isAvailable() : boolean
+}
+
+class Personnel <<entity>> {
+  - fullName : String
+  - role : PersonnelRole
+  - status : PersonnelStatus
+  + isAvailable() : boolean
+}
+
+class EmergencyEvent <<entity>> {
+  - eventId : int
+  - name : String
+  - eventType : EventType
+  - location : String
+  - status : EventStatus
+  - openedAt : LocalDateTime
+  - closedAt : LocalDateTime
+  - cancelledAt : LocalDateTime
+  - transactionToken : String
+  + calculateTotalElapsedSeconds() : long
+  + calculateProgress() : double
+  + areAllTasksInFinalState() : boolean
+}
+
+class Task <<entity>> {
+  - taskId : int
+  - name : String
+  - estimatedDurationMinutes : int
+  - status : TaskStatus
+  - startedAt : LocalDateTime
+  - completedAt : LocalDateTime
+  + isOverdue() : boolean
+  + canBeReserved() : boolean
+  + canBeCompleted() : boolean
+  + isBlocked() : boolean
+  + isInFinalState() : boolean
+}
+
+class ResourcePackage <<entity>> {
+  - packageId : int
+  - requiredEquipmentTypes : List<EquipmentType>
+  - requiredPersonnelRoles : List<PersonnelRole>
+  + validateHasSingleCommander() : boolean
+  + isSatisfiedBy(resources : List<Resource>) : boolean
+}
+
+class ResourceReservation <<entity>> {
+  - reservationId : int
+  - reservedAt : LocalDateTime
+  - releasedAt : LocalDateTime
+  - engineHoursUsed : int
+  - consumablesCost : double
+  + isActive() : boolean
+  + calculateDurationMinutes() : long
+}
+
+class AuditLogEntry <<entity>> {
+  - logId : int
+  - timestamp : LocalDateTime
+  - actionType : String
+  - targetEntityId : int
+  - details : String
+}
+
+abstract class ManagementReport <<entity>> {
+  # reportId : int
+  # reportType : ReportType
+  # targetMonth : String
+  # generatedAt : LocalDateTime
+}
+
+class SlaReport <<entity>> {
+  - hasClosedEvents : boolean
+  - avgDurationByEventType : Map<EventType, Long>
+}
+
+class ResourceUtilizationReport <<entity>> {
+  - utilizationByEquipmentType : Map<EquipmentType, Double>
+  - utilizationByPersonnelRole : Map<PersonnelRole, Double>
+}
+
+class ProtocolMessage <<entity>> {
+  - messageId : String
+  - action : MessageAction
+  - payload : Serializable
+  - success : boolean
+  - errorMessage : String
+  - senderUserId : int
+  - timestamp : LocalDateTime
+}
+
+' =========================================================
+' 7. INHERITANCE RELATIONSHIPS (ONLY ALLOWED ARROW: --|>)
+'    Implementing an interface is drawn with the same arrow (course rule)
+' =========================================================
+LoginUI --|> JavaFxView
+DispatcherUI --|> JavaFxView
+FieldCommanderUI --|> JavaFxView
+AdminReportUI --|> JavaFxView
+LogisticsUI --|> JavaFxView
+FieldCrewUI --|> JavaFxView
+
+CrisisSyncClient --|> AbstractClient
+CrisisSyncServer --|> AbstractServer
+
+JdbcUserDAO --|> JdbcBaseDAO
+JdbcResourceDAO --|> JdbcBaseDAO
+JdbcEventTaskDAO --|> JdbcBaseDAO
+JdbcReportDAO --|> JdbcBaseDAO
+JdbcAuditLogDAO --|> JdbcBaseDAO
+JdbcTransactionManager --|> TransactionManager
+
+JdbcUserDAO --|> UserDAO
+JdbcResourceDAO --|> ResourceDAO
+JdbcEventTaskDAO --|> EventTaskDAO
+JdbcReportDAO --|> ReportDAO
+JdbcAuditLogDAO --|> AuditLogDAO
+
+BillingGatewayAdapter --|> SettlementGateway
+
+Equipment --|> Resource
+Personnel --|> Resource
+
+SlaReport --|> ManagementReport
+ResourceUtilizationReport --|> ManagementReport
+
+NearestLocationStrategy --|> AllocationStrategy
+BalancedUtilizationStrategy --|> AllocationStrategy
+
+SlaReportGenerator --|> ReportGenerator
+UtilizationReportGenerator --|> ReportGenerator
+
+' screens implement the view interfaces of the control layer
+LoginUI --|> AuthView
+DispatcherUI --|> DispatchView
+FieldCommanderUI --|> TaskBoardView
+LogisticsUI --|> InventoryView
+FieldCrewUI --|> CrewTaskView
+AdminReportUI --|> ReportView
+ServerMonitorUI --|> ServerMonitorView
+
+' =========================================================
+' 8. ASSOCIATIONS, AGGREGATIONS & COMPOSITIONS (NO ARROWS)
+' =========================================================
+' Client Boundaries <-> Client Controllers
+LoginUI "1" -- "1" AuthClientControl : delegates auth
+DispatcherUI "1" -- "1" DispatchClientControl : sends dispatch actions
+FieldCommanderUI "1" -- "1" DispatchClientControl : reports completion
+FieldCommanderUI "1" -- "1" ResourceClientControl : reports faults
+LogisticsUI "1" -- "1" ResourceClientControl : updates inventory
+FieldCrewUI "1" -- "1" ResourceClientControl : reports shift & faults
+AdminReportUI "1" -- "1" ReportClientControl : requests reports & admin ops
+
+AuthClientControl "1" -- "1" AuthView : updates
+DispatchClientControl "1" -- "1" DispatchView : updates
+DispatchClientControl "1" -- "0..1" TaskBoardView : updates
+ResourceClientControl "1" -- "0..1" InventoryView : updates
+ResourceClientControl "1" -- "0..1" CrewTaskView : updates
+ResourceClientControl "1" -- "0..1" TaskBoardView : confirms fault reports
+ReportClientControl "1" -- "1" ReportView : updates
+
+AuthClientControl "1" -- "1" CrisisSyncClient : communicates via
+DispatchClientControl "1" -- "1" CrisisSyncClient : communicates via
+ResourceClientControl "1" -- "1" CrisisSyncClient : communicates via
+ReportClientControl "1" -- "1" CrisisSyncClient : communicates via
+
+AbstractServer "1" o-- "0..*" ConnectionToClient : manages
+CrisisSyncClient "0..*" -- "1" CrisisSyncServer : TCP/IP OCSF
+CrisisSyncClient "1" -- "0..*" ProtocolMessage : exchanges
+CrisisSyncServer "1" -- "0..*" ProtocolMessage : routes & broadcasts
+
+' Server UI <-> Server Control
+CrisisSyncServer "1" -- "1" ServerMonitorView : reports to
+
+' Server Router <-> Domain Controllers
+CrisisSyncServer "1" -- "1" AuthControl : authenticates via
+CrisisSyncServer "1" -- "1" EventControl : delegates events
+CrisisSyncServer "1" -- "1" ReservationControl : delegates reservations
+CrisisSyncServer "1" -- "1" TaskLifecycleControl : delegates task lifecycle
+CrisisSyncServer "1" -- "1" ResourceControl : delegates resources
+CrisisSyncServer "1" -- "1" ReportControl : delegates reports
+CrisisSyncServer "1" -- "1" DataLoaderControl : triggers load
+
+' Controller Collaboration & Shared Transaction Boundary
+EventControl "1" -- "1" TaskLifecycleControl : delegates cancellation
+EventControl "1" -- "1" AuthControl : verifies permissions via
+ReservationControl "1" -- "1" AuthControl : verifies permissions via
+TaskLifecycleControl "1" -- "1" AuthControl : verifies permissions via
+ReportControl "1" -- "1" AuthControl : verifies permissions via
+EventControl "1" -- "1" TransactionManager : coordinates atomic tx
+ReservationControl "1" -- "1" TransactionManager : coordinates atomic tx
+TaskLifecycleControl "1" -- "1" TransactionManager : coordinates atomic tx
+ReportScheduler "1" -- "1" ReportControl : triggers monthly run
+
+' Server Controllers <-> DAO interfaces & External Gateway (Boundary)
+AuthControl "1" -- "1" UserDAO : queries users
+AuthControl "1" -- "1" AuditLogDAO : logs rejections
+AuthControl "1" -- "1" EventTaskDAO : reads task commanders
+EventControl "1" -- "1" EventTaskDAO : persists events & DAG
+EventControl "1" -- "1" ResourceDAO : reads event reservations
+EventControl "1" -- "1" SettlementGateway : settles via
+EventControl "1" -- "1" AuditLogDAO : logs lifecycle
+ReservationControl "1" -- "1" ResourceDAO : locks & updates resources
+ReservationControl "1" -- "1" EventTaskDAO : locks & activates tasks
+ReservationControl "1" -- "1" AuditLogDAO : logs reservations
+TaskLifecycleControl "1" -- "1" EventTaskDAO : updates tasks & DAG
+TaskLifecycleControl "1" -- "1" ResourceDAO : releases resources
+TaskLifecycleControl "1" -- "1" AuditLogDAO : logs task changes
+ResourceControl "1" -- "1" ResourceDAO : manages inventory
+ResourceControl "1" -- "1" AuditLogDAO : logs updates
+ReportControl "1" -- "1" ReportDAO : persists reports
+ReportControl "1" -- "1" AuditLogDAO : logs access
+DataLoaderControl "1" -- "1" UserDAO : imports users
+DataLoaderControl "1" -- "1" ResourceDAO : imports resources
+
+' Design Pattern Links
+ReservationControl "1" o-- "1" AllocationStrategy : uses strategy
+ReportControl "1" -- "1" ReportGeneratorFactory : requests generator
+ReportGeneratorFactory "1" -- "0..*" ReportGenerator : creates
+ReportControl "1" -- "0..*" ReportGenerator : invokes
+ReportGeneratorFactory "1" -- "1" EventTaskDAO : injects into SLA generator
+ReportGeneratorFactory "1" -- "1" ResourceDAO : injects into utilization generator
+SlaReportGenerator "0..*" -- "1" EventTaskDAO : reads closed events
+UtilizationReportGenerator "0..*" -- "1" ResourceDAO : reads monthly reservations
+
+' Server Controllers <-> Entities
+AuthControl "1" -- "0..*" User : validates
+EventControl "1" -- "0..*" EmergencyEvent : manages
+ReservationControl "1" -- "0..*" Task : activates
+ReservationControl "1" -- "0..*" ResourcePackage : validates requests against
+ReservationControl "1" -- "0..*" Resource : reserves & swaps
+ReservationControl "1" -- "0..*" ResourceReservation : creates & closes
+TaskLifecycleControl "1" -- "0..*" Task : updates state
+ResourceControl "1" -- "0..*" Resource : maintains
+ReportControl "1" -- "0..*" ManagementReport : produces
+ReportGenerator "1" -- "0..*" ManagementReport : builds
+ReportGenerator "1" -- "0..*" EmergencyEvent : calculates from
+ReservationControl "1" -- "0..*" AuditLogEntry : creates
+
+' Entity Structural Relationships
+User "0..1" -- "0..1" Personnel : linked account
+EmergencyEvent "1" *-- "0..*" Task : contains
+Task "0..*" -- "0..*" Task : depends on (DAG)
+Task "1" *-- "1" ResourcePackage : defines requirements
+Task "1" *-- "0..*" ResourceReservation : holds reservations
+Resource "1" -- "0..*" ResourceReservation : reserved in
+Task "0..*" -- "0..1" Personnel : commanded by
+EmergencyEvent "0..1" o-- "0..*" AuditLogEntry : tracks
+AuditLogEntry "0..*" -- "1" User : performed by
+
+' =========================================================
+' 9. DESIGN PATTERNS & CONSTRAINTS NOTES
+' =========================================================
+note bottom of AllocationStrategy
+  **Design Pattern: Strategy Pattern**
+  Implemented by AllocationStrategy and its subclasses
+  (NearestLocationStrategy, BalancedUtilizationStrategy)
+  used by ReservationControl.
+  Serves the requirement to support automatic resource
+  allocation by selectable criteria and allow adding
+  new criteria in the future without modifying
+  ReservationControl.
+end note
+
+note bottom of ReportGeneratorFactory
+  **Simple Factory (Creation Helper)**
+  Decouples ReportControl from concrete ReportGenerator
+  implementations (SlaReportGenerator, UtilizationReportGenerator),
+  allowing future report types to be added with minimal
+  changes to ReportControl. The factory injects the DAO each
+  generator needs, so buildReport(targetMonth) never changes:
+  a new report = a new generator + one line in the factory.
+end note
+
+note right of ResourceReservation
+  Constraint: Each Resource can have
+  at most one active ResourceReservation
+  (where releasedAt is null) at any time.
+end note
+
+note bottom of ResourcePackage
+  Constraint: a reservation (and a faulty-resource
+  replacement) must match the task's ResourcePackage exactly:
+  the requested resources match the required types, roles and
+  quantities - nothing missing, nothing extra - including
+  exactly one FIELD_COMMANDER (checked by isSatisfiedBy).
+end note
+
+note bottom of JdbcBaseDAO
+  **DAO interfaces (Dependency Inversion)**
+  Server controllers depend only on the DAO interfaces
+  (UserDAO, ResourceDAO, EventTaskDAO, ReportDAO, AuditLogDAO,
+  TransactionManager) and on SettlementGateway. The Jdbc* classes are the MySQL
+  implementations, so they can be replaced by in-memory
+  fakes in unit tests. Implementing an interface is drawn
+  with the single allowed arrow (--|>). JdbcTransactionManager
+  holds the one JDBC connection that every Jdbc* DAO uses
+  inside the current transaction.
+end note
+
+note bottom of DispatchView
+  **View interfaces (Dependency Inversion)**
+  The client controls know the screens only through these
+  interfaces, which belong to the control layer; the screens
+  implement them. Screens receive *ViewData objects built by
+  the controls, never entities. ServerMonitorView does the same
+  on the server, so client and server code stay fully separate.
+end note
+
+@enduml
