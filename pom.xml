@@ -13,6 +13,7 @@
     <description>Assignment 2 - Distributed 4-Station Prototype (1 Server + 3 Clients, OCSF + JDBC + JavaFX)</description>
 
     <modules>
+        <module>ocsf</module>
         <module>common</module>
         <module>server</module>
         <module>client</module>
@@ -29,6 +30,11 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>il.ac.braude.crisissync</groupId>
+                <artifactId>ocsf</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <dependency>
                 <groupId>il.ac.braude.crisissync</groupId>
                 <artifactId>common</artifactId>

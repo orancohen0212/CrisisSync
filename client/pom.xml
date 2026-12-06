@@ -19,17 +19,10 @@
             <groupId>il.ac.braude.crisissync</groupId>
             <artifactId>common</artifactId>
         </dependency>
-        <!--
-            OCSF Framework (from course Moodle):
-            Place OCSF.jar in ../libs/OCSF.jar and uncomment below (or add an 'ocsf' module).
         <dependency>
-            <groupId>edu.ocsf</groupId>
+            <groupId>il.ac.braude.crisissync</groupId>
             <artifactId>ocsf</artifactId>
-            <version>1.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/../libs/OCSF.jar</systemPath>
         </dependency>
-        -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

@@ -20,21 +20,13 @@
             <artifactId>common</artifactId>
         </dependency>
         <dependency>
+            <groupId>il.ac.braude.crisissync</groupId>
+            <artifactId>ocsf</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
         </dependency>
-        <!--
-            OCSF Framework (from course Moodle):
-            Option 1: Place OCSF.jar in ../libs/OCSF.jar and uncomment below (or install via mvn install:install-file).
-            Option 2: Add OCSF source packages (ocsf.server / ocsf.client) into a dedicated 'ocsf' module.
-        <dependency>
-            <groupId>edu.ocsf</groupId>
-            <artifactId>ocsf</artifactId>
-            <version>1.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/../libs/OCSF.jar</systemPath>
-        </dependency>
-        -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
