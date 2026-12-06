@@ -74,26 +74,26 @@
 3. **מוודאים את מספר הקבוצה ואת השם המדויק.** הדוגמה בהנחיות היא `G05`, כלומר שתי ספרות, אבל הקובץ היום נקרא `G1_Assignment2.vpp`.
 4. (אופציונלי) שלושת התיקונים מהפידבק האחרון: בדיקת session (TEST-07), אישור שריון רק למבקש, ו-`null` כפול ב-Sequence 2.
 
-## 3. חלוקת העבודה בין 4 השותפים
-החלוקה היא לפי **שכבות**, כך שכל אחד עובד בקבצים משלו. כדי שאף אחד לא יחכה לאחר:
-- **יום 1, ישיבה משותפת של כשעה:** קובעים את **החוזה** וכותבים אותו במאגר:
-  - שמות ה-actions.
-  - השדות של ProtocolMessage ושל Equipment.
-  - חתימות הממשקים בין השכבות (`EquipmentService` בשרת, `EquipmentView` בלקוח).
-- **אחרי זה כל אחד עובד לבד.** כל אחד בודק את החלק שלו מול **מימוש מדומה (stub)** של הצד השני, ולכן לא צריך לחכות לקוד של אף אחד.
-- **בסוף מתבצעת אינטגרציה.**
 
-| | שותף/ה 1 – DB ו-Concurrency | שותף/ה 2 – תקשורת OCSF | שותף/ה 3 – ממשק לקוח | שותף/ה 4 – ממשק שרת ותיעוד |
+### 3. חלוקת עבודה בין 4 שותפים 
+החלוקה היא לפי **שכבות**, כך שכל אחד עובד בקבצים משלו, כותב קוד משמעותי להגנה, ומתעד את החלק שלו באנגלית מקצועית. כדי שאף אחד לא יחכה לאחר:
+- **יום 1 (היום, 6.12), ישיבה משותפת של כשעה-שעתיים:** מקימים יחד את מאגר GitHub ו-`.gitignore`, קובעים את **החוזה**, וכותבים ודוחפים מיד את חבילת **`common`** (`ProtocolMessage`, `MessageAction`, `EquipmentRowViewData`, `ClientConnectionViewData` וחתימות הממשקים `EquipmentService` ו-`EquipmentView`):
+  - **כלל Threads מחייב:** כל עדכון UI שמתבצע מתוך callbacks של OCSF (`handleMessageFromServer`, `clientConnected`, `clientDisconnected`) נעטף ב-`Platform.runLater(...)` בתוך `LogisticsUI` ו-`ServerMonitorUI`.
+  - **כלל UPDATE ב-DB:** השאילתה משתמשת ב-`WHERE equipment_id=? AND version=?` למניעת Race Condition בכל עדכון, ומוסיפה `AND status='Available'` **רק** כאשר הסטטוס החדש שנשלח הוא `Reserved` (כדי לאפשר החזרת פריטים מ-`Reserved`/`OutOfService` ל-`Available`).
+- **אחרי הישיבה כל אחד עובד לבד** מול **מימוש מדומה (stub)** של הצד השני, בלי לחכות לאף אחד.
+- **ב-10.12 מתבצעת אינטגרציה מלאה.**
+
+| | שותף/ה 1 – DB ו-Concurrency | שותף/ה 2 – שרת OCSF ולוגיקה | שותף/ה 3 – ממשק לקוח (UI) | שותף/ה 4 – לקוח OCSF, ממשק שרת ו-JAR |
 |---|---|---|---|---|
-| **אחריות** | סקריפט SQL, ResourceDAO (JDBC, PreparedStatement), נעילה אופטימית עם version, לוגיקת ההצלחה/Conflict בשרת (`EquipmentService`) | חבילת common: ProtocolMessage, MessageAction, Equipment. בשרת: CrisisSyncServer (ניתוב הודעות, sendToAllClients, תשובה ישירה ל-Conflict, clientConnected/Disconnected). בלקוח: CrisisSyncClient (חיבור לפי IP ו-Port, שליחה וקבלה) | LoginUI (IP ו-Port), LogisticsUI (TableView, ComboBox, שדה תחנה, הודעה ירוקה, Conflict Alert, רענון אוטומטי), ResourceClientControl | ServerMonitorUI (טבלת לקוחות, יומן), SPRINT_BACKLOG.md, ARCHITECTURE.md (חלקים 1–3), ייצוא PNG, הקמת GitHub ו-.gitignore |
-| **בודק/ת לבד בעזרת** | בדיקות JUnit או main מול MySQL, כולל 3 threads שמעדכנים יחד את פריט 101 | שרת ולקוח עם EquipmentService מדומה שמחזיר נתונים קבועים | ResourceClientControl מדומה עם נתונים מקומיים | ServerMonitorUI עם נתונים מדומים |
-| **בנוסף** | ARCHITECTURE.md חלק 4 (הסבר ה-Race Condition) | בניית 2 קובצי ה-JAR | צילומי מסך ללקוח ול-ARCHITECTURE | ZIP ההגשה הסופי ובדיקת 5 הקבצים |
+| **אחריות קוד** | סקריפט `crisissync_proto.sql`, `ResourceDAO` (JDBC, `PreparedStatement`), נעילה אופטימית עם `version` (ותנאי `status='Available'` רק במעבר ל-`Reserved`), לוגיקת ההצלחה/Conflict בשרת (`EquipmentService`) | `CrisisSyncServer` (ניתוב `GET_EQUIPMENT`/`UPDATE_EQUIPMENT`, `sendToAllClients`, תשובת Conflict ישירה ללקוח שנכשל, אירועי `clientConnected`/`clientDisconnected` ל-`ServerMonitorUI`), וחיבור השרת ל-`EquipmentService` | `LoginUI` (שדות IP ו-Port, ללא `localhost` קשיח), `LogisticsUI` (`TableView`, `ComboBox`, שדה תחנה, הודעה ירוקה, Conflict Alert, רענון אוטומטי מ-broadcast), `ResourceClientControl` ועטיפת עדכוני UI ב-`Platform.runLater(...)` | `CrisisSyncClient` (חיבור לפי IP ו-Port, שליחה וקבלה מול השרת והעברה ל-`ResourceClientControl`), `ServerMonitorUI` (טבלת לקוחות מחוברים + יומן `TextArea` עם `Platform.runLater(...)`), וחיבורי אינטגרציה מול ה-UI |
+| **בודק/ת לבד בעזרת** | בדיקות JUnit או `main` מול MySQL, כולל 3 threads שמעדכנים יחד את פריט 101 ועדכון חזרה ל-`Available` | הרצת `CrisisSyncServer` מול `EquipmentService` מדומה (stub) ולקוח בדיקה בסיסי | `CrisisSyncClient` / `ResourceClientControl` מדומה (stub) עם נתונים מקומיים וסימולציית broadcast/Conflict | `ServerMonitorUI` עם נתוני לקוחות מדומים, ובדיקת `CrisisSyncClient` מול שרת בדיקה/stub |
+| **תיעוד (באנגלית) ובנייה** | `ARCHITECTURE.md` חלק 4 (הסבר ה-Race Condition) + עדכון משימותיו ב-`SPRINT_BACKLOG.md` | `ARCHITECTURE.md` חלק 3 (Design Patterns: Strategy ו-Simple Factory) + עדכון משימותיו ב-`SPRINT_BACKLOG.md` | ייצוא 6 תמונות PNG חדשות מ-Visual Paradigm 18.1, צילומי מסך של הלקוח ו-`ARCHITECTURE.md` חלק 2 | בניית 2 קובצי ה-JAR (כולל ניסוי בנייה מוקדם ב-9–10.12), ריכוז `SPRINT_BACKLOG.md` + `ARCHITECTURE.md` חלק 1, ו-ZIP ההגשה הסופי (בדיקת 5 הקבצים) |
 | **תפקיד SCRUM (הצעה)** | – | Scrum Master (מרכז/ת את האינטגרציה) | – | Product Owner (אחראי/ת על ה-Backlog) |
 | **הערכת שעות** | ~14 | ~14 | ~14 | ~14 |
 
 ### עבודה משותפת לכולם (לא נספרת בחלוקה)
-- **יום 1:** ישיבת חוזה (שעה).
-- **10.12:** יום אינטגרציה, שבו מחברים את 4 החלקים.
+- **6.12 (היום):** ישיבת חוזה, הקמת GitHub ו-`.gitignore`, כתיבת ודחיפת `common` (שעה-שעתיים).
+- **10.12:** יום אינטגרציה, שבו מחברים את 4 החלקים ובודקים בניית JAR ראשונית.
 - **14.12:** חזרה גנרלית על 4 מחשבים, לפי תרחיש ההגנה.
 - **15–16.12:** סבב "כל אחד מסביר את הקוד של האחרים". בהגנה **כל אחד** נבחן על כל הקוד ומבצע בו שינוי חי.
 - **16.12 בערב:** הגשה. לא משאירים את זה לבוקר של 17.12.
@@ -101,10 +101,10 @@
 ## 4. לוח זמנים
 | תאריך | מה קורה |
 |---|---|
-| 4.12 | ישיבת חוזה, מאגר GitHub, .gitignore, שלד פרויקטים (common / server / client) |
-| 4–9.12 | כל אחד עובד על החלק שלו מול stubs |
-| 10.12 | אינטגרציה וסיום ספרינט 3 |
-| 11–13.12 | תיקונים, PNG, השלמת שני קובצי ה-md, בניית JAR |
+| 6.12 (היום) | ישיבת חוזה, מאגר GitHub, `.gitignore`, שלד פרויקטים ודחיפת חבילת `common` |
+| 7–9.12 | כל אחד עובד על החלק שלו מול stubs; ב-9.12 שותף 4 מבצע ניסוי בניית JAR על שלד הפרויקט |
+| 10.12 | אינטגרציה מלאה וסיום ספרינט 3 |
+| 11–13.12 | תיקונים, ייצוא PNG, השלמת `ARCHITECTURE.md` ו-`SPRINT_BACKLOG.md` (באנגלית), בניית 2 קובצי ה-JAR |
 | 14.12 | חזרה גנרלית על 4 מחשבים במעבדה |
-| 15–16.12 | הסברים הדדיים, סגירת סטטוסים בספרינט, בניית ZIP והגשה |
-| 17.12 | הגשה |
+| 15–16.12 | הסברים הדדיים, סגירת סטטוסים בספרינט, בניית `G<NN>_Assignment2.zip` והגשה |
+| 17.12 (עד 08:30) | מועד הגשה אחרון || הגשה |
