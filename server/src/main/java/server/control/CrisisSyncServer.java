@@ -60,7 +60,7 @@ public class CrisisSyncServer extends AbstractServer {
 
     @Override
     protected synchronized void clientDisconnected(ConnectionToClient client) {
-        // Step 1: read the notes
+        // Step 1: read the connection info saved in clientConnected (setInfo)
         Integer id = (Integer) client.getInfo("id");
         if (id == null || Boolean.FALSE.equals(client.getInfo("connected"))) {
             return; // never registered, or already marked as disconnected
@@ -68,7 +68,7 @@ public class CrisisSyncServer extends AbstractServer {
         String ip = (String) client.getInfo("ip");
         String host = (String) client.getInfo("host");
 
-        // Step 2: change the "connected" note to false (the station STAYS in activeConnections)
+        // Step 2: set the "connected" info to false (the station STAYS in activeConnections)
         client.setInfo("connected", false);
 
         // Step 3: build the table and send it to the monitor
