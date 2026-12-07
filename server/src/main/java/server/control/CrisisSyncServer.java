@@ -102,22 +102,53 @@ public class CrisisSyncServer extends AbstractServer {
         MessageAction action = request.getAction();
 
         try {
-            // Step 2: check what does the station want
+            // Step 2: check what the station wants
             switch (action) {
                 case GET_EQUIPMENT -> {
-                    // a: ask ResourceControl for all the equipment, in an ArrayList (serializable)
+                    // Step 3a: GET_EQUIPMENT - ask ResourceControl for all the equipment, in an ArrayList (serializable)
                     ArrayList<Equipment> equipmentList = new ArrayList<>(resourceControl.getAllEquipment());
 
-                    // Step 2b: send the list back ONLY to this station (success reply)
+                    // Step 3b: send the list back ONLY to this station (success reply)
                     client.sendToClient(ProtocolMessage.success(action, equipmentList));
 
-                    // Step 2c: log line, e.g. "Client #1 GET_EQUIPMENT -> SELECT returned 5 rows"
+                    // Step 3c: log line, e.g. "Client #1 GET_EQUIPMENT -> SELECT returned 5 rows"
                     monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> SELECT returned "
                             + equipmentList.size() + " rows");
                 }
                 case UPDATE_EQUIPMENT -> {
-                    // Step 4: handle the update equipment request
+                    // Step 4a: UPDATE_EQUIPMENT - open the envelope - the payload must be an Equipment
+                    if (!(request.getPayload() instanceof Equipment req)) {
+                        client.sendToClient(ProtocolMessage.error(action, "UPDATE_EQUIPMENT needs an Equipment payload"));
+                        monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> rejected: bad payload");
+                        return;
+                    }
 
+                    // Step 4b: ask ResourceControl to update (the DATABASE decides who wins, by version)
+                    boolean won = resourceControl.updateEquipmentStatus(req.getEquipmentId(), req.getStatus(), req.getCurrentStationId(), req.getVersion(), request.getSenderUserId());
+
+                    // Step 4c: read the latest table from the database (ArrayList = can be sent over the network)
+                    ArrayList<Equipment> latestTable = new ArrayList<>(resourceControl.getAllEquipment());
+
+                    if (won) {
+                        // Step 4d: WINNER - success reply ONLY to this station
+                        client.sendToClient(ProtocolMessage.success(action, latestTable));
+
+                        // Step 4e: broadcast the new table to ALL stations
+                        broadcastStatusUpdate(ProtocolMessage.broadcast(latestTable));
+
+                        // Step 4f: log, e.g. "Client #1 UPDATE_EQUIPMENT #101 -> RESERVED @ station 3 -> WINNER"
+                        monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> WINNER: updated equipment #"
+                                + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
+                                + " (version " + req.getVersion() + ")");
+                    } else {
+                        // Step 4g: CONFLICT - conflict reply ONLY to this station (with the latest table)
+                        client.sendToClient(ProtocolMessage.conflict("Equipment #" + req.getEquipmentId() + " was updated by another station", latestTable));
+
+                        // Step 4h: log, e.g. "Client #2 UPDATE_EQUIPMENT #101 -> CONFLICT - blocked (version 1 is outdated)"
+                        monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> CONFLICT: could not update equipment #"
+                                + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
+                                + " (version " + req.getVersion() + " is outdated)");
+                    }
                 }
                 default -> client.sendToClient(
                         ProtocolMessage.error(action, "Action not supported in the prototype"));
