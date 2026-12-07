@@ -8,7 +8,9 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
-
+import common.entity.Equipment;
+import common.protocol.MessageAction;
+import java.io.IOException;
 /**
  * OCSF server of CrisisSync. Matches CrisisSyncServer in ClassDiagram.puml.
  * Routes client requests to ResourceControl, replies to the requester,
@@ -90,7 +92,48 @@ public class CrisisSyncServer extends AbstractServer {
 
     @Override
     protected void handleMessageFromClient(Object msg, ConnectionToClient client) {
-        // TODO step 3
+        Integer id = (Integer) client.getInfo("id");
+
+        // Step 1: make sure the station sent an envelope (ProtocolMessage)
+        if (!(msg instanceof ProtocolMessage request)) {
+            monitorView.appendConcurrencyLog("Client #" + id + " sent an unknown message - ignored");
+            return;
+        }
+        MessageAction action = request.getAction();
+
+        try {
+            // Step 2: check what does the station want
+            switch (action) {
+                case GET_EQUIPMENT -> {
+                    // a: ask ResourceControl for all the equipment, in an ArrayList (serializable)
+                    ArrayList<Equipment> equipmentList = new ArrayList<>(resourceControl.getAllEquipment());
+
+                    // Step 2b: send the list back ONLY to this station (success reply)
+                    client.sendToClient(ProtocolMessage.success(action, equipmentList));
+
+                    // Step 2c: log line, e.g. "Client #1 GET_EQUIPMENT -> SELECT returned 5 rows"
+                    monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> SELECT returned "
+                            + equipmentList.size() + " rows");
+                }
+                case UPDATE_EQUIPMENT -> {
+                    // Step 4: handle the update equipment request
+
+                }
+                default -> client.sendToClient(
+                        ProtocolMessage.error(action, "Action not supported in the prototype"));
+            }
+        } catch (RuntimeException e) {
+            // ResourceControl failed (database error or invalid input) - this is NOT a conflict
+            monitorView.appendConcurrencyLog("Client #" + id + " " + action + " -> ERROR: " + e.getMessage());
+            try {
+                client.sendToClient(ProtocolMessage.error(action, "Server error: " + e.getMessage()));
+            } catch (IOException ignored) {
+                // the station is gone - nothing more to do
+            }
+        } catch (IOException e) {
+            // could not send the reply to this station
+            monitorView.appendConcurrencyLog("Client #" + id + " -> could not send reply: " + e.getMessage());
+        }
     }
 
     public void broadcastStatusUpdate(ProtocolMessage updateMsg) {
