@@ -4,6 +4,7 @@ import common.protocol.ProtocolMessage;
 import ocsf.server.AbstractServer;
 import ocsf.server.ConnectionToClient;
 
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,7 +30,25 @@ public class CrisisSyncServer extends AbstractServer {
 
     @Override
     protected void clientConnected(ConnectionToClient client) {
-        // TODO step 2
+        // Step 1: give the new station a number (1, 2, 3...)
+        int id = nextClientId.getAndIncrement();
+
+        // Step 2: find out the station's IP address and computer name
+        String ip = client.getInetAddress().getHostAddress();
+        String host = client.getInetAddress().getHostName();
+
+        // Step 3: save them inside the connection (after a disconnect we can't ask anymore)
+        client.setInfo("id", id);
+        client.setInfo("ip", ip);
+        client.setInfo("host", host);
+
+        // Step 4: add the station to the two lists
+        activeConnections.put(id, client);
+        clientRows.put(id, new ClientConnectionViewData(host, ip, true));
+
+        // Step 5: update the monitor
+        monitorView.updateConnectedClientsTable(new ArrayList<>(clientRows.values()));
+        monitorView.appendConcurrencyLog("Client #" + id + " connected: " + ip + " (" + host + ")");
     }
 
     @Override
