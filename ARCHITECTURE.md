@@ -53,7 +53,7 @@ To prevent **Race Conditions** when multiple dispatchers attempt to update or re
      ```
      This still prevents concurrent lost updates via `version`, while allowing already `Reserved` or `OutOfService` items (such as `#103` and `#105`) to be released back to `Available`.
 3. **Conflict Detection (`ResourceControl.updateEquipmentStatus`):**  
-   `ResourceControl` implements the `EquipmentService` contract used by `CrisisSyncServer`:
+   `ResourceControl` is called directly by `CrisisSyncServer` and delegates persistence to `ResourceDAO`:
    - If `executeUpdate()` returns **`1`**, the requesting client won the atomic InnoDB row update → `updateEquipmentStatus(...)` returns `true`, enabling the server to confirm success and broadcast the fresh state (`BROADCAST_UPDATE`) to all connected clients.
    - If `executeUpdate()` returns **`0`**, another transaction already modified the row (incrementing `version` or changing `status`) → `updateEquipmentStatus(...)` returns `false`, enabling the server to send a targeted `CONFLICT_ERROR` with the latest database snapshot to the losing client.
 

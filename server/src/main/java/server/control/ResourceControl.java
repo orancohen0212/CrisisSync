@@ -9,14 +9,15 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Server-side domain controller implementing {@link EquipmentService}.
- * Matches {@code ResourceControl} in ClassDiagram.puml.
+ * Server-side domain controller for equipment inventory management.
+ * Matches {@code ResourceControl} in ClassDiagram.puml, including the association
+ * {@code ResourceControl "1" -- "1" ResourceDAO : manages inventory}.
  *
- * <p>Bridges {@code CrisisSyncServer} (Partner 2) and {@link ResourceDAO} (Partner 1),
- * translating Optimistic Locking row counts ({@code 1} vs. {@code 0}) into boolean
- * success / conflict outcomes.
+ * <p>Called directly by {@code CrisisSyncServer} (Partner 2) and delegates persistence
+ * to {@link ResourceDAO} (Partner 1), translating Optimistic Locking row counts
+ * ({@code 1} vs. {@code 0}) into boolean success / conflict outcomes.
  */
-public class ResourceControl implements EquipmentService {
+public class ResourceControl {
 
     private final ResourceDAO resourceDAO;
 
@@ -24,7 +25,6 @@ public class ResourceControl implements EquipmentService {
         this.resourceDAO = Objects.requireNonNull(resourceDAO, "resourceDAO must not be null");
     }
 
-    @Override
     public List<Equipment> getAllEquipment() {
         try {
             return resourceDAO.findAllEquipment();
@@ -33,7 +33,6 @@ public class ResourceControl implements EquipmentService {
         }
     }
 
-    @Override
     public boolean updateEquipmentStatus(
             int equipmentId,
             EquipmentStatus status,
