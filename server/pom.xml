@@ -12,7 +12,7 @@
 
     <artifactId>server</artifactId>
     <name>CrisisSync Server</name>
-    <description>OCSF server, MySQL JDBC DAO, optimistic concurrency control, and JavaFX Server Monitor UI</description>
+    <description>OCSF+ server, MySQL JDBC DAO, optimistic concurrency control, and JavaFX Server Monitor UI</description>
 
     <dependencies>
         <dependency>
@@ -20,8 +20,8 @@
             <artifactId>common</artifactId>
         </dependency>
         <dependency>
-            <groupId>il.ac.braude.crisissync</groupId>
-            <artifactId>ocsf</artifactId>
+            <groupId>il.ac.braude</groupId>
+            <artifactId>braude-ocsf-plus</artifactId>
         </dependency>
         <dependency>
             <groupId>com.mysql</groupId>
