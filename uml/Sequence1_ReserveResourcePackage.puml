@@ -8,12 +8,12 @@ actor "Field Commander" as FieldCommander
 boundary "dispatcherUI : DispatcherUI" as DUI
 boundary "fieldCommanderUI : FieldCommanderUI" as FUI
 control "dispatchCtrl : DispatchClientControl" as DC
-entity "request : ProtocolMessage" as REQ
+entity "request : MessageEnvelope" as REQ
 control "client : CrisisSyncClient" as CL
 control "rivalClient : CrisisSyncClient" as RCL
 control "server : CrisisSyncServer" as SRV
 control "conn : ConnectionToClient" as CONN
-entity "conflictMsg : ProtocolMessage" as CONF
+entity "conflictMsg : MessageEnvelope" as CONF
 boundary "monitorUI : ServerMonitorUI" as MON
 control "reservationCtrl : ReservationControl" as RES
 control "taskCtrl : TaskLifecycleControl" as TLC
@@ -32,11 +32,12 @@ alt (a) Successful reservation + live update to all connected clients
 
   Dispatcher -> DUI ++ : onReservePackageClicked(taskId, resourceIds)
   DUI -> DC ++ : submitManualReservation(taskId, resourceIds)
+  DC -> CL ++ : sendRequest(RESERVE_PACKAGE, ReservePackageRequest(taskId, resourceIds))
   create REQ
-  DC -> REQ : <<create>>\n(action = RESERVE_PACKAGE)
-  DC -> CL ++ : sendRequest(message)
-  CL -> CL : sendToServer(msg)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  CL -> REQ : <<create>>\nMessageEnvelope.request(RESERVE_PACKAGE, ReservePackageRequest(taskId, resourceIds))
+  CL -> CL : sendToServer(request)
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
+  note right of SRV : EnhancedServer dispatches request to the registered RequestHandler.\nOn LOGIN, server sets conn.setInfo("userId", id), conn.setInfo("role", role)\nand calls getSessionManager().joinGroup(role.name(), conn).\nEvery handler reads dispatcherId/commanderId from conn.getInfo("userId").
   deactivate CL
   deactivate DC
   deactivate DUI
@@ -46,7 +47,7 @@ alt (a) Successful reservation + live update to all connected clients
   return isAuthorized
   break isAuthorized = false
     RES -> ADAO : insertAuditEntry(dispatcherId, "UNAUTHORIZED_RESERVATION", taskId, details)
-    note right of RES : Server returns an error ProtocolMessage via\nconn.sendToClient(msg); DispatcherUI shows the\nerror (same reply path as the conflict in (b))
+    note right of RES : Throws SecurityException -> CrisisSyncServer handler maps to\nMessageEnvelope.error(request, reason) (ResponseStatus.ERROR);\nCompletableFuture resolves on client -> DispatcherUI shows error
   end
 
   RES -> TX ++ : beginTransaction()
@@ -58,7 +59,7 @@ alt (a) Successful reservation + live update to all connected clients
   return isReady
   break isReady = false (task was cancelled or is already Active)
     RES -> TX : rollbackTransaction()
-    note right of RES : Error reply to the Dispatcher - same path as (b)
+    note right of RES : Throws IllegalStateException -> CrisisSyncServer handler maps to\nMessageEnvelope.conflict(request, reason) (ResponseStatus.CONFLICT);\nCompletableFuture resolves on client -> DispatcherUI shows conflict error
   end
   RES -> ETDAO ++ : findPackageForTask(taskId)
   return requiredPackage
@@ -69,7 +70,7 @@ alt (a) Successful reservation + live update to all connected clients
   return isComplete
   break isComplete = false (the request does not cover the task's whole package)
     RES -> TX : rollbackTransaction()
-    note right of RES : Error reply to the Dispatcher - same path as (b);\nthe task stays Ready, so the selection can be fixed
+    note right of RES : Throws IllegalArgumentException -> CrisisSyncServer handler maps to\nMessageEnvelope.badRequest(request, reason) (ResponseStatus.BAD_REQUEST);\nCompletableFuture resolves on client -> the task stays Ready, so the selection can be fixed
   end
 
   RES -> RDAO ++ : lockAndReserveResources(resourceIds, taskId)
@@ -92,17 +93,31 @@ alt (a) Successful reservation + live update to all connected clients
 
   SRV -> MON ++ : appendConcurrencyLog(entry)
   return
-  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
-  SRV -> SRV : sendToAllClients(msg)
-  SRV ->> CL : handleMessageFromServer(msg)
+  SRV -> RSC ++ : getResourceStatuses(resourceIds)
+  return updatedResources
+  SRV -> TLC ++ : getEventTasks(taskId)
+  return updatedTasks
+  SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  SRV ->> CL : handleMessageFromServer(pushMsg)
   note right of CL : Delivered to every connected client\n(other Dispatcher / Field Commander stations too)
-  deactivate SRV
   deactivate SRV
 
   activate CL
-  CL -> DC ++ : handleServerPushUpdate(message)
+  CL -> DC ++ : handleServerPushUpdate(pushMsg)
+  note right of CL : Triggered via onPush(BROADCAST_UPDATE / TASKS_UPDATED, ...)
   DC -> DUI ++ : refreshView()
   return
+  deactivate DC
+  deactivate CL
+
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, result))
+  CONN ->> CL : handleMessageFromServer(response)
+  deactivate CONN
+  deactivate SRV
+  activate CL
+  note right of CL : Matches correlationId -> completes\nCompletableFuture on requesting station
+  CL -> DC ++ : <<async callback>>
   DC -> DUI ++ : showAlert("Reservation", "Package reserved - task is Active", false)
   return
   deactivate DC
@@ -113,11 +128,11 @@ else (b) Race Condition - two stations reserve the same resource at the same tim
 
   Dispatcher -> DUI ++ : onReservePackageClicked(taskId, resourceIds)
   DUI -> DC ++ : submitManualReservation(taskId, resourceIds)
-  DC -> CL ++ : sendRequest(message)
+  DC -> CL ++ : sendRequest(RESERVE_PACKAGE, ReservePackageRequest(taskId, resourceIds))
   par simultaneous requests (each client is served on its own OCSF thread)
-    RCL ->> SRV : handleMessageFromClient(msg, client)
+    RCL ->> SRV : handleMessageFromClient(request, client)
   else
-    CL ->> SRV : handleMessageFromClient(msg, client)
+    CL ->> SRV : handleMessageFromClient(request, client)
   end
   deactivate CL
   deactivate DC
@@ -126,7 +141,7 @@ else (b) Race Condition - two stations reserve the same resource at the same tim
   ref over SRV, RES, AUTH, TX, TASK, PKG, RDAO, ETDAO, ADAO
     rivalClient's thread gets the row locks first:
     successful reservation exactly as in (a),
-    commitTransaction() + broadcastStatusUpdate(updateMsg)
+    commitTransaction() + broadcastStatusUpdate(pushMsg)
   end ref
 
   activate SRV
@@ -153,7 +168,8 @@ else (b) Race Condition - two stations reserve the same resource at the same tim
   return
   RES -> ADAO ++ : insertAuditEntry(dispatcherId, "RESERVATION_CONFLICT", taskId, details)
   return
-  return false
+  RES --> SRV : <<throws IllegalStateException>>
+  deactivate RES
 
   SRV -> MON ++ : appendConcurrencyLog(entry)
   note right of MON : Logs the winning client\nand the blocked client
@@ -163,19 +179,29 @@ else (b) Race Condition - two stations reserve the same resource at the same tim
   note right of RDAO : Every requested resource of the package -\nequipment and personnel (e.g. a medic or the field commander)
   return requestedResources
   return currentStatuses
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.push(BROADCAST_UPDATE, MessageEnvelope.serializableList(currentStatuses)))
+  note right of SRV : Handler catches IllegalStateException; sends unicast push via\ngetSessionManager().sendToClient(client, pushMsg) with ArrayList<Resource> payload,\nbecause MessageEnvelope.conflict sets payload = null
+  CONN ->> CL : handleMessageFromServer(pushMsg)
+  deactivate CONN
+  activate CL
+  CL -> DC ++ : handleServerPushUpdate(pushMsg)
+  DC -> DUI ++ : refreshView()
+  note right of DUI : Shows the current resource statuses from the\nunicast push (no broadcast is needed - in TEST-03\nthe resource may have been taken long before)
+  return
+  deactivate DC
+  deactivate CL
+
   create CONF
-  SRV -> CONF : <<create>>\n(action = CONFLICT_ERROR, success = false,\npayload = currentStatuses)
-  SRV -> CONN ++ : sendToClient(msg)
-  CONN ->> CL : handleMessageFromServer(msg)
+  SRV -> CONF : <<create>>\nMessageEnvelope.conflict(request, reason)\n(status = CONFLICT, payload = null)
+  SRV -> CONN ++ : sendToClient(conflictMsg)
+  CONN ->> CL : handleMessageFromServer(conflictMsg)
   deactivate CONN
   deactivate SRV
 
   activate CL
-  CL -> DC ++ : handleServerPushUpdate(message)
-  DC -> DUI ++ : refreshView()
-  note right of DUI : Shows the current resource statuses from the\nconflict reply (no broadcast is needed - in TEST-03\nthe resource may have been taken long before)
-  return
-  DC -> DUI ++ : showConflictAlert(message)
+  note right of CL : Matches correlationId -> completes\nCompletableFuture with CONFLICT status
+  CL -> DC ++ : <<async callback>>
+  DC -> DUI ++ : showConflictAlert(reason)
   return
   deactivate DC
   deactivate CL
@@ -186,8 +212,8 @@ else (c) Task cancellation
 
   Dispatcher -> DUI ++ : onPreviewCancelTaskClicked(taskId)
   DUI -> DC ++ : previewTaskCancellation(taskId)
-  DC -> CL ++ : sendRequest(message)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  DC -> CL ++ : sendRequest(PREVIEW_CANCEL_TASK, taskId)
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
   deactivate CL
   deactivate DC
   deactivate DUI
@@ -195,12 +221,13 @@ else (c) Task cancellation
   TLC -> ETDAO ++ : findAllDependentTasks(taskId)
   return dependentTasks
   return affectedTasks
-  SRV -> CONN ++ : sendToClient(msg)
-  CONN ->> CL : handleMessageFromServer(msg)
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, MessageEnvelope.serializableList(affectedTasks)))
+  CONN ->> CL : handleMessageFromServer(response)
   deactivate CONN
   deactivate SRV
   activate CL
-  CL -> DC ++ : handleServerPushUpdate(message)
+  note right of CL : Completes CompletableFuture on requesting client
+  CL -> DC ++ : <<async callback>>
   DC -> DUI ++ : showAlert("Cancel Task", "Tasks to cancel: " + affectedTasks.size(), false)
   return
   note right of DUI : The Dispatcher's next click is the confirmation
@@ -209,8 +236,8 @@ else (c) Task cancellation
 
   Dispatcher -> DUI ++ : onCancelTaskClicked(taskId)
   DUI -> DC ++ : submitTaskCancellation(taskId)
-  DC -> CL ++ : sendRequest(message)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  DC -> CL ++ : sendRequest(CANCEL_TASK, taskId)
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
   deactivate CL
   deactivate DC
   deactivate DUI
@@ -220,13 +247,13 @@ else (c) Task cancellation
   TLC -> TX ++ : beginTransaction()
   return
   TLC -> ETDAO ++ : findTaskForUpdate(taskId)
-  note right of ETDAO : SELECT ... FOR UPDATE on the task row - a parallel\nreservation or completion of the same task waits, then\nsees the new state (all flows lock the task first, then the\nresources: same lock order). If MySQL still detects a\ndeadlock it rolls one transaction back -> conflict reply
+  note right of ETDAO : SELECT ... FOR UPDATE on the task row - a parallel\nreservation or completion of the same task waits, then\nsees the new state (all flows lock the task first, then the\nresources: same lock order). If MySQL still detects a\ndeadlock it rolls one transaction back and throws\nIllegalStateException -> MessageEnvelope.conflict (CONFLICT)
   return task
   TLC -> TASK ++ : isInFinalState()
   return isFinal
   break isFinal = true (task already Completed or Cancelled)
     TLC -> TX : rollbackTransaction()
-    note right of TLC : Error reply to the Dispatcher - same path as (b)
+    note right of TLC : Throws IllegalStateException -> CrisisSyncServer handler maps to\nMessageEnvelope.conflict(request, reason) (ResponseStatus.CONFLICT);\nCompletableFuture resolves on client -> DispatcherUI shows conflict error
   end
   TLC -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.CANCELLED)
   return true
@@ -248,21 +275,33 @@ else (c) Task cancellation
     TLC -> RDAO ++ : releaseResourcesByTask(cancelledTaskId)
     return releasedCount
   end
-  note right of TLC : Lock order in every flow: the flow's own task first, then\nthe other tasks by ascending taskId, resource rows last.\nA rare remaining deadlock is rolled back by MySQL -> conflict reply
+  note right of TLC : Lock order in every flow: the flow's own task first, then\nthe other tasks by ascending taskId, resource rows last.\nA rare remaining deadlock is rolled back by MySQL and throws\nIllegalStateException -> MessageEnvelope.conflict (CONFLICT)
   TLC -> TX ++ : commitTransaction()
   return
   TLC -> ADAO ++ : insertAuditEntry(dispatcherId, "CANCEL_TASK", taskId, details)
   return
   return cancelledCount
-  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
-  SRV -> SRV : sendToAllClients(msg)
-  SRV ->> CL : handleMessageFromServer(msg)
-  deactivate SRV
+  SRV -> RSC ++ : getAllResources()
+  return updatedResources
+  SRV -> TLC ++ : getEventTasks(taskId)
+  return updatedTasks
+  SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  SRV ->> CL : handleMessageFromServer(pushMsg)
   deactivate SRV
   activate CL
-  CL -> DC ++ : handleServerPushUpdate(message)
+  CL -> DC ++ : handleServerPushUpdate(pushMsg)
   DC -> DUI ++ : refreshView()
   return
+  deactivate DC
+  deactivate CL
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, cancelledCount))
+  CONN ->> CL : handleMessageFromServer(response)
+  deactivate CONN
+  deactivate SRV
+  activate CL
+  note right of CL : Completes CompletableFuture on requesting station
+  CL -> DC ++ : <<async callback>>
   deactivate DC
   deactivate CL
 
@@ -272,8 +311,9 @@ else (d) Task completion report and resource release
 
   FieldCommander -> FUI ++ : onReportCompletionClicked(taskId)
   FUI -> DC ++ : submitTaskCompletion(taskId)
-  DC -> CL ++ : sendRequest(message)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  DC -> CL ++ : sendRequest(REPORT_COMPLETION, taskId)
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
+  note right of SRV : commanderId is read from conn.getInfo("userId") (set on LOGIN)
   deactivate CL
   deactivate DC
   deactivate FUI
@@ -285,7 +325,7 @@ else (d) Task completion report and resource release
   return isAssigned
   break isAssigned = false
     TLC -> ADAO : insertAuditEntry(commanderId, "UNAUTHORIZED_COMPLETION", taskId, details)
-    note right of TLC : Error reply to the Field Commander\n(same reply path as the conflict in (b))
+    note right of TLC : Throws SecurityException -> CrisisSyncServer handler maps to\nMessageEnvelope.error(request, reason) (ResponseStatus.ERROR) to the Field Commander
   end
   TLC -> TX ++ : beginTransaction()
   return
@@ -296,7 +336,7 @@ else (d) Task completion report and resource release
   return isActive
   break isActive = false (task was cancelled meanwhile)
     TLC -> TX : rollbackTransaction()
-    note right of TLC : Error reply to the Field Commander -\nno CANCELLED -> COMPLETED transition
+    note right of TLC : Throws IllegalStateException -> CrisisSyncServer handler maps to\nMessageEnvelope.conflict(request, reason) (ResponseStatus.CONFLICT) -\nno CANCELLED -> COMPLETED transition
   end
   TLC -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.COMPLETED)
   return true
@@ -333,16 +373,28 @@ else (d) Task completion report and resource release
   return
   return true
 
-  SRV -> SRV ++ : broadcastStatusUpdate(updateMsg)
-  SRV -> SRV : sendToAllClients(msg)
-  SRV ->> CL : handleMessageFromServer(msg)
-  deactivate SRV
+  SRV -> RSC ++ : getAllResources()
+  return updatedResources
+  SRV -> TLC ++ : getEventTasks(taskId)
+  return updatedTasks
+  SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  SRV ->> CL : handleMessageFromServer(pushMsg)
   deactivate SRV
   activate CL
-  CL -> DC ++ : handleServerPushUpdate(message)
+  CL -> DC ++ : handleServerPushUpdate(pushMsg)
   DC -> FUI ++ : refreshView()
   return
-  note right of DC : On the Dispatcher stations the same push calls\ndispatcherUI.refreshView() (task Completed,\nresources Available, dependent tasks Ready)
+  note right of DC : On Dispatcher and Field Commander stations,\nonPush(BROADCAST_UPDATE / TASKS_UPDATED, ...) triggers\nrefreshView() (task Completed, resources Available, dependent tasks Ready)
+  deactivate DC
+  deactivate CL
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, true))
+  CONN ->> CL : handleMessageFromServer(response)
+  deactivate CONN
+  deactivate SRV
+  activate CL
+  note right of CL : Completes CompletableFuture on Field Commander's station
+  CL -> DC ++ : <<async callback>>
   deactivate DC
   deactivate CL
 end
