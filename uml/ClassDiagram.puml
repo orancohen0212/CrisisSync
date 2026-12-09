@@ -500,6 +500,7 @@ class ReportClientControl <<control>> {
 }
 
 class CrisisSyncServer <<control>> {
+  - clientRows : Map<String, ClientConnectionViewData>
   - registerHandlers() : void
   + broadcastStatusUpdate(updateMsg : MessageEnvelope) : void
   + notifyGroup(groupName : String, pushMsg : MessageEnvelope) : void
@@ -978,8 +979,8 @@ note bottom of EnhancedServer
   **OCSF+ Layer, Request Dispatch & Exception Mapping**
   Extends OCSF without modifying it (Open-Closed Principle; OCSF final
   methods and EnhancedServer overrides are marked {leaf}).
-  CrisisSyncServer.registerHandlers() registers lambdas/method references such as
-  registerHandler(RESERVE_PACKAGE, this::handleReservePackage); each handler reads
+  CrisisSyncServer.registerHandlers() registers a RequestHandler lambda for each
+  MessageAction via registerHandler(action, (req, conn) -> ...); each handler reads
   conn.getInfo("userId") (set with "role" and joinGroup(role.name(), conn) on LOGIN),
   delegates to domain controls, and maps outcomes/exceptions uniformly:
   SecurityException -> error (ERROR), IllegalArgumentException -> badRequest (BAD_REQUEST),

@@ -98,7 +98,7 @@ alt (a) Successful reservation + live update to all connected clients
   SRV -> TLC ++ : getEventTasks(taskId)
   return updatedTasks
   SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
-  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(MessageEnvelope.push(BROADCAST_UPDATE, serializableList(updatedResources))) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
   SRV ->> CL : handleMessageFromServer(pushMsg)
   note right of CL : Delivered to every connected client\n(other Dispatcher / Field Commander stations too)
   deactivate SRV
@@ -286,7 +286,7 @@ else (c) Task cancellation
   SRV -> TLC ++ : getEventTasks(taskId)
   return updatedTasks
   SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
-  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(MessageEnvelope.push(BROADCAST_UPDATE, serializableList(updatedResources))) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
   SRV ->> CL : handleMessageFromServer(pushMsg)
   deactivate SRV
   activate CL
@@ -378,7 +378,7 @@ else (d) Task completion report and resource release
   SRV -> TLC ++ : getEventTasks(taskId)
   return updatedTasks
   SRV -> SRV ++ : broadcastStatusUpdate(pushMsg)
-  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(BROADCAST_UPDATE, serializableList(updatedResources)) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
+  note right of SRV : Inside RequestHandler (before returning ok):\n1) broadcastStatusUpdate -> getSessionManager().broadcast(MessageEnvelope.push(BROADCAST_UPDATE, serializableList(updatedResources))) [ArrayList<Resource>]\n2) notifyGroup("DISPATCHER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]\n3) notifyGroup("FIELD_COMMANDER", push(TASKS_UPDATED, serializableList(updatedTasks))) [ArrayList<Task>]
   SRV ->> CL : handleMessageFromServer(pushMsg)
   deactivate SRV
   activate CL
