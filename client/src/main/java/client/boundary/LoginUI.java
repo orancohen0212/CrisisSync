@@ -21,7 +21,7 @@ import java.util.Objects;
  *
  * <p>Layering rule (PackageDiagram.puml): depends only on {@code client.control}
  * and {@code javafx} — never on {@code common.entity}, {@code common.protocol},
- * {@code ocsf}, or {@code server.*}. Server address is never hardcoded.
+ * {@code ocsfplus}, {@code ocsf}, or {@code server.*}. Server address is never hardcoded.
  */
 public class LoginUI extends JavaFxView {
 

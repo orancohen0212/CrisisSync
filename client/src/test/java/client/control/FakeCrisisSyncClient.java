@@ -4,31 +4,34 @@ import common.entity.Equipment;
 import common.enums.EquipmentStatus;
 import common.enums.EquipmentType;
 import common.protocol.MessageAction;
-import common.protocol.ProtocolMessage;
+import il.ac.braude.ocsfplus.protocol.MessageEnvelope;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * In-memory test double for {@link CrisisSyncClient} so Partner 3 can test
  * {@link ResourceClientControl}, {@code LoginUI}, and {@code LogisticsUI}
- * before the real OCSF client/server integration is ready.
+ * against the OCSF+ {@link MessageEnvelope} / {@link CompletableFuture} / {@code onPush}
+ * contract without opening a live socket.
  */
 public class FakeCrisisSyncClient extends CrisisSyncClient {
 
-    private boolean connected;
     private String lastHost;
     private int lastPort;
     private IOException connectFailure;
     private IOException sendFailure;
-    private ResourceClientControl control;
-    private final List<ProtocolMessage> sentMessages = new CopyOnWriteArrayList<>();
+    private final List<MessageEnvelope> sentMessages = new CopyOnWriteArrayList<>();
+    private final Map<String, CompletableFuture<MessageEnvelope>> fakePendingRequests = new ConcurrentHashMap<>();
     private final InMemoryEquipmentStore sharedStore;
 
     public FakeCrisisSyncClient() {
@@ -43,41 +46,63 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
     }
 
     @Override
-    public void setResourceClientControl(ResourceClientControl resourceClientControl) {
-        super.setResourceClientControl(resourceClientControl);
-        this.control = resourceClientControl;
-    }
-
-    @Override
     public void connectToServer(String host, int port) throws IOException {
         this.lastHost = host;
         this.lastPort = port;
         if (connectFailure != null) {
             throw connectFailure;
         }
-        this.connected = true;
     }
 
     @Override
-    public void sendRequest(ProtocolMessage message) throws IOException {
+    public CompletableFuture<MessageEnvelope> sendRequest(Enum<?> action, Serializable payload) {
         if (sendFailure != null) {
-            throw sendFailure;
+            return CompletableFuture.failedFuture(sendFailure);
         }
-        sentMessages.add(message);
+        MessageEnvelope request = MessageEnvelope.request(action, payload);
+        CompletableFuture<MessageEnvelope> future = new CompletableFuture<>();
+        fakePendingRequests.put(request.getCorrelationId(), future);
+        sentMessages.add(request);
+
         if (sharedStore != null) {
-            sharedStore.handleRequest(this, message);
+            sharedStore.handleRequest(this, request);
         }
+        return future;
+    }
+
+    /**
+     * Delivers a simulated server {@link MessageEnvelope} through {@link #handleMessageFromServer(Object)},
+     * exercising both {@link CompletableFuture} correlation (for replies) and {@code EnhancedClient.onPush}
+     * dispatch (for server pushes).
+     */
+    public void simulateServerMessage(MessageEnvelope envelope) {
+        handleMessageFromServer(envelope);
+    }
+
+    /**
+     * Simulates an abrupt server disconnect by failing all pending futures and invoking {@code connectionClosed()}.
+     */
+    public void simulateDisconnect(String reason) {
+        IOException error = new IOException(reason != null ? reason : "Connection closed");
+        for (String corrId : new ArrayList<>(fakePendingRequests.keySet())) {
+            CompletableFuture<MessageEnvelope> future = fakePendingRequests.remove(corrId);
+            if (future != null && !future.isDone()) {
+                future.completeExceptionally(error);
+            }
+        }
+        connectionClosed();
     }
 
     @Override
-    public boolean isClientConnected() {
-        return connected;
-    }
-
-    public void simulateServerMessage(ProtocolMessage message) {
-        if (control != null) {
-            control.handleResourcePushUpdate(message);
+    protected void handleMessageFromServer(Object msg) {
+        if (msg instanceof MessageEnvelope envelope && !envelope.isPush()) {
+            CompletableFuture<MessageEnvelope> future = fakePendingRequests.remove(envelope.getCorrelationId());
+            if (future != null) {
+                future.complete(envelope);
+            }
         }
+        // Delegate to EnhancedClient so real onPush listeners are invoked for push envelopes.
+        super.handleMessageFromServer(msg);
     }
 
     public void setConnectFailure(IOException connectFailure) {
@@ -96,17 +121,17 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
         return lastPort;
     }
 
-    public List<ProtocolMessage> getSentMessages() {
+    public List<MessageEnvelope> getSentMessages() {
         return Collections.unmodifiableList(sentMessages);
     }
 
-    public ProtocolMessage getLastSentMessage() {
+    public MessageEnvelope getLastSentMessage() {
         return sentMessages.isEmpty() ? null : sentMessages.get(sentMessages.size() - 1);
     }
 
     /**
      * Thread-safe in-memory simulation of the prototype {@code Equipment} table and
-     * Optimistic Locking rules defined in {@code server.dao.ResourceDAO}.
+     * Optimistic Locking rules defined in {@code server.dao.ResourceDAO} and {@code WORK_PLAN.md}.
      */
     public static class InMemoryEquipmentStore {
         private final Map<Integer, Equipment> rows = new LinkedHashMap<>();
@@ -129,28 +154,27 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
             connectedClients.add(client);
         }
 
-        public void handleRequest(FakeCrisisSyncClient sender, ProtocolMessage request) {
+        public void handleRequest(FakeCrisisSyncClient sender, MessageEnvelope request) {
             if (request == null || request.getAction() == null) {
                 return;
             }
-            switch (request.getAction()) {
-                case GET_EQUIPMENT -> {
-                    ArrayList<Equipment> snapshot = snapshot();
-                    sender.simulateServerMessage(ProtocolMessage.success(MessageAction.GET_EQUIPMENT, snapshot));
-                }
-                case UPDATE_EQUIPMENT -> processOptimisticUpdate(sender, (Equipment) request.getPayload());
-                default -> sender.simulateServerMessage(
-                        ProtocolMessage.error(request.getAction(), "Unsupported action in prototype"));
+            if (request.isAction(MessageAction.GET_EQUIPMENT)) {
+                sender.simulateServerMessage(MessageEnvelope.ok(request, MessageEnvelope.serializableList(snapshot())));
+            } else if (request.isAction(MessageAction.UPDATE_EQUIPMENT)) {
+                processOptimisticUpdate(sender, request, request.payloadAs(Equipment.class));
+            } else {
+                sender.simulateServerMessage(MessageEnvelope.error(request, "Unsupported action in prototype"));
             }
         }
 
-        private synchronized void processOptimisticUpdate(FakeCrisisSyncClient sender, Equipment updateReq) {
+        private synchronized void processOptimisticUpdate(
+                FakeCrisisSyncClient sender,
+                MessageEnvelope request,
+                Equipment updateReq) {
             Equipment current = rows.get(updateReq.getEquipmentId());
             if (current == null) {
                 sender.simulateServerMessage(
-                        ProtocolMessage.conflict(
-                                "Equipment #" + updateReq.getEquipmentId() + " was not found.",
-                                snapshot()));
+                        MessageEnvelope.notFound(request, "Equipment #" + updateReq.getEquipmentId() + " was not found."));
                 return;
             }
 
@@ -159,12 +183,16 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
                     || current.getStatus() == EquipmentStatus.AVAILABLE;
 
             if (!versionMatches || !availableIfReserving) {
+                // OCSF+ conflict flow: send unicast BROADCAST_UPDATE push first (since conflict has payload == null),
+                // then reply with CONFLICT.
                 sender.simulateServerMessage(
-                        ProtocolMessage.conflict(
+                        MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, MessageEnvelope.serializableList(snapshot())));
+                sender.simulateServerMessage(
+                        MessageEnvelope.conflict(
+                                request,
                                 "Equipment #" + updateReq.getEquipmentId()
                                         + " was modified concurrently (current status: "
-                                        + current.getStatus() + ", v" + current.getVersion() + ").",
-                                snapshot()));
+                                        + current.getStatus() + ", v" + current.getVersion() + ")."));
                 return;
             }
 
@@ -178,11 +206,12 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
                     current.getVersion() + 1);
             rows.put(updated.getEquipmentId(), updated);
 
-            sender.simulateServerMessage(ProtocolMessage.success(MessageAction.UPDATE_EQUIPMENT, copyOf(updated)));
-            ArrayList<Equipment> broadcastSnapshot = snapshot();
+            // OCSF+ success flow: broadcast BROADCAST_UPDATE push to all clients, then return OK to sender.
+            ArrayList<Equipment> broadcastSnapshot = MessageEnvelope.serializableList(snapshot());
             for (FakeCrisisSyncClient client : connectedClients) {
-                client.simulateServerMessage(ProtocolMessage.broadcast(broadcastSnapshot));
+                client.simulateServerMessage(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, broadcastSnapshot));
             }
+            sender.simulateServerMessage(MessageEnvelope.ok(request, copyOf(updated)));
         }
 
         public synchronized ArrayList<Equipment> snapshot() {

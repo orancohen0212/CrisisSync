@@ -42,10 +42,10 @@ import java.util.Objects;
  *
  * <p>Layering rule (PackageDiagram.puml): depends only on {@code client.control},
  * {@code common.enums}, and {@code javafx} — never on {@code common.entity},
- * {@code common.protocol}, {@code ocsf}, or {@code server.*}.
+ * {@code common.protocol}, {@code ocsfplus}, {@code ocsf}, or {@code server.*}.
  *
  * <p>Live synchronization: updates automatically when the server pushes
- * {@code BROADCAST_UPDATE} or {@code CONFLICT_ERROR} (no manual Refresh button).
+ * {@code BROADCAST_UPDATE} (including unicast refresh on {@code CONFLICT}) with no manual Refresh button.
  */
 public class LogisticsUI extends JavaFxView implements InventoryView {
 

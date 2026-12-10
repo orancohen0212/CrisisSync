@@ -18,7 +18,6 @@ public class ClientUiPreviewApp extends Application {
         FakeCrisisSyncClient.InMemoryEquipmentStore store = new FakeCrisisSyncClient.InMemoryEquipmentStore();
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient(store);
         ResourceClientControl control = new ResourceClientControl(fakeClient);
-        fakeClient.setResourceClientControl(control);
 
         LogisticsUI logisticsUI = new LogisticsUI(control);
         control.setInventoryView(logisticsUI);

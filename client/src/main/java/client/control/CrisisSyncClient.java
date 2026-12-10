@@ -1,26 +1,37 @@
 package client.control;
 
-import common.protocol.ProtocolMessage;
-import ocsf.client.AbstractClient;
+import il.ac.braude.ocsfplus.client.EnhancedClient;
 
 import java.io.IOException;
 
 /**
- * OCSF client of a CrisisSync station.
- * Matches CrisisSyncClient in ClassDiagram.puml ({@code CrisisSyncClient --|> AbstractClient},
+ * OCSF+ client of a CrisisSync station.
+ * Matches CrisisSyncClient in ClassDiagram.puml ({@code CrisisSyncClient --|> EnhancedClient},
  * {@code ResourceClientControl "1" -- "1" CrisisSyncClient : communicates via}).
  *
- * <p>Owned by Partner 4. The public methods are intentionally NOT final, so Partner 3 can test
- * {@code ResourceClientControl} and {@code LogisticsUI} without a server by writing a test class
- * {@code FakeCrisisSyncClient extends CrisisSyncClient} that overrides {@link #connectToServer}
- * and {@link #sendRequest}. The constructor does not open a connection.
+ * <p>Inherits {@link #sendRequest(Enum, java.io.Serializable)}, {@link #onPush(Enum, java.util.function.Consumer)},
+ * {@link #setOnDisconnected(java.util.function.Consumer)}, and {@link #isConnected()} from
+ * {@link EnhancedClient} / {@code AbstractClient}.
+ *
+ * <p>Callback ownership &amp; testing contract:
+ * <ul>
+ *   <li>{@code CrisisSyncClient} does <strong>not</strong> register {@code onPush} listeners itself;
+ *       domain controls such as {@link ResourceClientControl} register their own {@code onPush} listeners
+ *       in their constructors (so callbacks are never delivered twice and no {@code setResourceClientControl}
+ *       setter is needed).</li>
+ *   <li>{@code isClientConnected()} is intentionally omitted because {@link #isConnected()} is {@code final}
+ *       on {@code AbstractClient}. Controls do not poll connection state; disconnected {@code sendRequest}
+ *       calls fail the returned {@code CompletableFuture} with an {@link IOException}.</li>
+ *   <li>In unit tests, {@code FakeCrisisSyncClient extends CrisisSyncClient} can invoke
+ *       {@code protected handleMessageFromServer(MessageEnvelope)} directly to exercise the real
+ *       {@code CompletableFuture} correlation and {@code onPush} dispatch without a live server.</li>
+ * </ul>
+ *
+ * <p>Owned by Partner 4. The constructor does not open a connection.
  *
  * <p>SKELETON: the signatures are final, the bodies are still to be written.
  */
-public class CrisisSyncClient extends AbstractClient {
-
-    private boolean connected;
-    private ResourceClientControl resourceClientControl;
+public class CrisisSyncClient extends EnhancedClient {
 
     public CrisisSyncClient() {
         // host and port are entered by the user in LoginUI and passed to connectToServer (never hardcode localhost)
@@ -35,41 +46,7 @@ public class CrisisSyncClient extends AbstractClient {
      * @throws IOException if the connection cannot be opened
      */
     public void connectToServer(String host, int port) throws IOException {
-        // TODO Partner 4: setHost(host); setPort(port); openConnection(); connected = true;
+        // TODO Partner 4: setHost(host); setPort(port); connect();
         throw new UnsupportedOperationException("CrisisSyncClient.connectToServer - not implemented yet");
-    }
-
-    /**
-     * Sends a request to the server.
-     *
-     * @param message protocol envelope to send
-     * @throws IOException if sending fails
-     */
-    public void sendRequest(ProtocolMessage message) throws IOException {
-        // TODO Partner 4: sendToServer(message);
-        throw new UnsupportedOperationException("CrisisSyncClient.sendRequest - not implemented yet");
-    }
-
-    /**
-     * Called by OCSF on the client reader thread for every message from the server
-     * (direct replies and BROADCAST_UPDATE pushes).
-     */
-    @Override
-    protected void handleMessageFromServer(Object msg) {
-        // TODO Partner 4: if msg is a ProtocolMessage, forward it to
-        // resourceClientControl.handleResourcePushUpdate(message).
-        // Also override connectionClosed() / connectionException(...) to set connected = false
-        // and let the control layer show the disconnect.
-    }
-
-    /**
-     * Wires the control that receives server messages (association "communicates via").
-     */
-    public void setResourceClientControl(ResourceClientControl resourceClientControl) {
-        this.resourceClientControl = resourceClientControl;
-    }
-
-    public boolean isClientConnected() {
-        return connected;
     }
 }

@@ -3,20 +3,37 @@ package client.control;
 import common.entity.Equipment;
 import common.enums.EquipmentStatus;
 import common.protocol.MessageAction;
-import common.protocol.ProtocolMessage;
+import il.ac.braude.ocsfplus.protocol.MessageEnvelope;
+import il.ac.braude.ocsfplus.protocol.ResponseStatus;
 
-import java.io.IOException;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletionException;
 
 /**
  * Client control for the equipment screen (Assignment 2 prototype subset).
  * Matches ResourceClientControl in ClassDiagram.puml
  * ({@code ResourceClientControl "1" -- "1" CrisisSyncClient : communicates via},
  * {@code ResourceClientControl "1" -- "0..1" InventoryView : updates}).
+ *
+ * <p>OCSF+ communication flow:
+ * <ul>
+ *   <li>The constructor is the sole owner of push registration: it registers
+ *       {@code client.onPush(MessageAction.BROADCAST_UPDATE, this::handleResourcePushUpdate)}
+ *       so {@code CrisisSyncClient} does not duplicate registration.</li>
+ *   <li>{@link #fetchAllEquipment()} and {@link #updateEquipmentStatus} invoke
+ *       {@code client.sendRequest(...)} and handle the returned {@code CompletableFuture<MessageEnvelope>}
+ *       ({@code OK}, {@code CONFLICT}, {@code ERROR}, or {@code IOException} when disconnected, without
+ *       checking {@code isConnected()} manually).</li>
+ *   <li>On {@code CONFLICT}, {@code MessageEnvelope.conflict(...)} carries {@code payload == null}; the server
+ *       sends a unicast {@code BROADCAST_UPDATE} push with the latest rows to the losing client right
+ *       before the {@code CONFLICT} reply so the table refreshes before the Conflict Alert is shown.</li>
+ *   <li>Both {@code CompletableFuture} callbacks and {@code onPush} listeners execute on the OCSF reader
+ *       thread, so every {@code InventoryView} UI update passes through {@code javafx.application.Platform.runLater(...)}.</li>
+ * </ul>
  *
  * <p>Owned by Partner 3. Turns {@code Equipment} entities into {@link EquipmentRowViewData}
  * so that {@code LogisticsUI} never imports {@code common.entity}.
@@ -28,6 +45,7 @@ public class ResourceClientControl {
 
     public ResourceClientControl(CrisisSyncClient client) {
         this.client = Objects.requireNonNull(client, "client must not be null");
+        this.client.onPush(MessageAction.BROADCAST_UPDATE, this::handleResourcePushUpdate);
     }
 
     /**
@@ -38,122 +56,110 @@ public class ResourceClientControl {
     }
 
     /**
-     * Requests all equipment rows from the server (GET_EQUIPMENT).
+     * Requests all equipment rows from the server (GET_EQUIPMENT) via {@code CompletableFuture<MessageEnvelope>}.
      */
     public void fetchAllEquipment() {
-        try {
-            client.sendRequest(ProtocolMessage.request(MessageAction.GET_EQUIPMENT, null, 0));
-        } catch (IOException e) {
-            if (inventoryView != null) {
-                inventoryView.showAlert(
-                        "Connection Error",
-                        "Failed to load equipment from server: " + e.getMessage(),
-                        true);
-            }
-        }
+        client.sendRequest(MessageAction.GET_EQUIPMENT, null)
+                .whenComplete(this::handleGetEquipmentCompletion);
     }
 
     /**
-     * Requests an optimistic update of one equipment item (UPDATE_EQUIPMENT).
+     * Requests an optimistic update of one equipment item (UPDATE_EQUIPMENT) via {@code CompletableFuture<MessageEnvelope>}.
      */
     public void updateEquipmentStatus(int equipmentId, EquipmentStatus status, int stationId, int expectedVersion) {
         Objects.requireNonNull(status, "status must not be null");
         Equipment updatePayload = Equipment.forUpdateRequest(equipmentId, status, stationId, expectedVersion);
-        try {
-            client.sendRequest(ProtocolMessage.request(MessageAction.UPDATE_EQUIPMENT, updatePayload, 0));
-        } catch (IOException e) {
-            if (inventoryView != null) {
-                inventoryView.showAlert(
-                        "Connection Error",
-                        "Failed to send equipment update: " + e.getMessage(),
-                        true);
-            }
-        }
+        client.sendRequest(MessageAction.UPDATE_EQUIPMENT, updatePayload)
+                .whenComplete(this::handleUpdateEquipmentCompletion);
     }
 
     /**
-     * Handles every message from the server (called by CrisisSyncClient on the OCSF thread).
-     * GET_EQUIPMENT / BROADCAST_UPDATE -> inventoryView.displayEquipmentTable(rows);
-     * UPDATE_EQUIPMENT success -> showAlert("Success", ..., false);
-     * CONFLICT_ERROR -> display the latest rows and showAlert("Conflict", ..., true).
+     * Handles {@code BROADCAST_UPDATE} server pushes registered via {@code client.onPush(...)} on the OCSF reader thread.
      */
-    public void handleResourcePushUpdate(ProtocolMessage message) {
-        if (message == null || inventoryView == null) {
+    public void handleResourcePushUpdate(MessageEnvelope message) {
+        InventoryView view = this.inventoryView;
+        if (message == null || view == null) {
             return;
         }
-        MessageAction action = message.getAction();
-        if (action == null) {
-            if (!message.isSuccess()) {
-                inventoryView.showAlert(
-                        "Server Error",
-                        resolveErrorMessage(message, "Received an invalid server response."),
-                        true);
-            }
-            return;
-        }
-
-        switch (action) {
-            case GET_EQUIPMENT -> handleGetEquipmentResponse(message);
-            case BROADCAST_UPDATE -> handleBroadcastUpdate(message);
-            case UPDATE_EQUIPMENT -> handleUpdateEquipmentResponse(message);
-            case CONFLICT_ERROR -> handleConflictError(message);
-            default -> {
-                if (!message.isSuccess()) {
-                    inventoryView.showAlert(
-                            "Server Error",
-                            resolveErrorMessage(message, "Unexpected server error."),
-                            true);
-                }
-            }
+        List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
+        if (rows != null) {
+            view.displayEquipmentTable(rows);
         }
     }
 
-    private void handleGetEquipmentResponse(ProtocolMessage message) {
-        if (!message.isSuccess()) {
-            inventoryView.showAlert(
+    private void handleGetEquipmentCompletion(MessageEnvelope response, Throwable throwable) {
+        InventoryView view = this.inventoryView;
+        if (view == null) {
+            return;
+        }
+        if (throwable != null) {
+            Throwable cause = unwrap(throwable);
+            view.showAlert(
+                    "Connection Error",
+                    "Failed to load equipment from server: " + describeThrowable(cause),
+                    true);
+            return;
+        }
+        if (response == null) {
+            view.showAlert("Server Error", "Received an empty response from the server.", true);
+            return;
+        }
+        if (!response.isOk()) {
+            view.showAlert(
                     "Error",
-                    resolveErrorMessage(message, "Failed to retrieve equipment list."),
+                    resolveErrorMessage(response, "Failed to retrieve equipment list."),
                     true);
             return;
         }
-        List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
+        List<EquipmentRowViewData> rows = toRowViewData(response.getPayload());
         if (rows != null) {
-            inventoryView.displayEquipmentTable(rows);
+            view.displayEquipmentTable(rows);
         }
     }
 
-    private void handleBroadcastUpdate(ProtocolMessage message) {
-        List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
-        if (rows != null) {
-            inventoryView.displayEquipmentTable(rows);
+    private void handleUpdateEquipmentCompletion(MessageEnvelope response, Throwable throwable) {
+        InventoryView view = this.inventoryView;
+        if (view == null) {
+            return;
         }
-    }
-
-    private void handleUpdateEquipmentResponse(ProtocolMessage message) {
-        if (!message.isSuccess()) {
-            inventoryView.showAlert(
-                    "Update Failed",
-                    resolveErrorMessage(message, "Equipment update failed."),
+        if (throwable != null) {
+            Throwable cause = unwrap(throwable);
+            view.showAlert(
+                    "Connection Error",
+                    "Failed to send equipment update: " + describeThrowable(cause),
                     true);
             return;
         }
-        List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
-        if (rows != null) {
-            inventoryView.displayEquipmentTable(rows);
+        if (response == null) {
+            view.showAlert("Update Failed", "Received an empty response from the server.", true);
+            return;
         }
-        inventoryView.showAlert("Success", buildSuccessMessage(message.getPayload()), false);
-    }
 
-    private void handleConflictError(ProtocolMessage message) {
-        List<EquipmentRowViewData> latestRows = toRowViewData(message.getPayload());
-        if (latestRows != null) {
-            inventoryView.displayEquipmentTable(latestRows);
+        ResponseStatus status = response.getStatus();
+        if (status == ResponseStatus.OK) {
+            List<EquipmentRowViewData> rows = toRowViewData(response.getPayload());
+            if (rows != null) {
+                view.displayEquipmentTable(rows);
+            }
+            view.showAlert("Success", buildSuccessMessage(response.getPayload()), false);
+            return;
         }
-        inventoryView.showAlert(
-                "Conflict",
-                resolveErrorMessage(
-                        message,
-                        "Update conflict: another station modified this equipment first. The table has been updated with the latest state."),
+
+        if (status == ResponseStatus.CONFLICT) {
+            // Note: MessageEnvelope.conflict carries payload == null; the server sends a unicast
+            // BROADCAST_UPDATE push with the latest rows right before this reply.
+            view.showAlert(
+                    "Conflict",
+                    resolveErrorMessage(
+                            response,
+                            "Update conflict: another station modified this equipment first. The table has been updated with the latest state."),
+                    true);
+            return;
+        }
+
+        view.showAlert(
+                "Update Failed",
+                resolveErrorMessage(response, "Equipment update failed."),
                 true);
     }
 
@@ -180,8 +186,20 @@ public class ResourceClientControl {
         return "Equipment updated successfully.";
     }
 
-    private static String resolveErrorMessage(ProtocolMessage message, String fallback) {
+    private static String resolveErrorMessage(MessageEnvelope message, String fallback) {
         String errorMessage = message.getErrorMessage();
         return (errorMessage != null && !errorMessage.isBlank()) ? errorMessage.trim() : fallback;
+    }
+
+    private static Throwable unwrap(Throwable throwable) {
+        if (throwable instanceof CompletionException && throwable.getCause() != null) {
+            return throwable.getCause();
+        }
+        return throwable;
+    }
+
+    private static String describeThrowable(Throwable throwable) {
+        String msg = throwable.getMessage();
+        return (msg != null && !msg.isBlank()) ? msg : throwable.getClass().getSimpleName();
     }
 }

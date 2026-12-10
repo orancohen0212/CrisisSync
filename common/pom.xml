@@ -12,9 +12,14 @@
 
     <artifactId>common</artifactId>
     <name>CrisisSync Common</name>
-    <description>Shared protocol, entities, and enums exchanged over OCSF</description>
+    <description>Shared protocol, entities, and enums exchanged over OCSF+</description>
 
     <dependencies>
+        <dependency>
+            <groupId>il.ac.braude</groupId>
+            <artifactId>braude-ocsf-plus</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

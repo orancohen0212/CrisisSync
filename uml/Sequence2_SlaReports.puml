@@ -37,11 +37,18 @@ alt Automatic month-end generation or recovery after server downtime (FR2.1, NFR
         (look up an existing report, create the generator, build, save),
         audited with actorUserId = schedulerUserId
       end ref
-      RC -> SRV ++ : broadcastStatusUpdate(updateMsg)
-      note right of SRV : Notifies the connected System Administrator\nstations that the new report is available
-      SRV -> SRV : sendToAllClients(msg)
+      RC -> SRV ++ : notifyGroup("SYSTEM_ADMIN", pushMsg)
+      note right of SRV : getSessionManager().sendToGroup("SYSTEM_ADMIN",\nMessageEnvelope.push(REPORT_READY, targetMonth))\nPayload is String (targetMonth, e.g. "2026-11");\nAdmins joined "SYSTEM_ADMIN" on LOGIN
+      SRV ->> CL : handleMessageFromServer(pushMsg)
       return
       return reports
+      activate CL
+      note right of CL : Triggered via onPush(REPORT_READY, ...)
+      CL -> RCC ++ : handleReportReadyPush(pushMsg)
+      RCC -> UI ++ : showAlert("SLA Report", "Report for " + targetMonth + " is ready", false)
+      return
+      deactivate RCC
+      deactivate CL
     end
   end
   deactivate SCH
@@ -50,9 +57,10 @@ else On-demand generation for a selected past month (FR2.2)
 
   Admin -> UI ++ : onGenerateSlaReportClicked(month)
   UI -> RCC ++ : requestSlaReport(targetMonth)
-  RCC -> CL ++ : sendRequest(message)
-  CL -> CL : sendToServer(msg)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  RCC -> CL ++ : sendRequest(GENERATE_REPORT, ReportRequest(ReportType.SLA_COMPLIANCE, targetMonth))
+  CL -> CL : sendToServer(request)
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
+  note right of SRV : adminId is read from conn.getInfo("userId")\n(set on LOGIN along with joinGroup("SYSTEM_ADMIN", conn))
   deactivate CL
   deactivate RCC
   deactivate UI
@@ -61,10 +69,10 @@ else On-demand generation for a selected past month (FR2.2)
   return isAuthorized
   break isAuthorized = false
     RC -> ADAO : insertAuditEntry(adminId, "UNAUTHORIZED_REPORT_REQUEST", 0, details)
-    note right of RC : Server replies with an error; AdminReportUI shows\nshowAlert("Access Denied", message, true)
+    note right of RC : RC throws SecurityException -> CrisisSyncServer handler maps to\nMessageEnvelope.error(request, reason) (ResponseStatus.ERROR);\nCompletableFuture resolves -> AdminReportUI shows Access Denied
   end
 
-  note over RC, ADAO : Non-blocking: runs on a worker thread, so Dispatcher requests stay fast (NFR2.1)
+  note over RC, ADAO : Each client runs on its own OCSF ConnectionToClient thread,\nso this synchronous RequestHandler runs for the Admin\nwithout blocking Dispatcher stations (NFR2.1)
   RC -> RDAO ++ : findReportByTypeAndMonth(ReportType.SLA_COMPLIANCE, targetMonth)
   return existingReport
 
@@ -100,12 +108,13 @@ else On-demand generation for a selected past month (FR2.2)
   return
   return report
 
-  SRV -> CONN ++ : sendToClient(msg)
-  CONN ->> CL : handleMessageFromServer(msg)
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, report))
+  CONN ->> CL : handleMessageFromServer(response)
   deactivate CONN
   deactivate SRV
   activate CL
-  CL -> RCC ++ : handleReportResponse(message)
+  note right of CL : Matches correlationId -> completes CompletableFuture
+  CL -> RCC ++ : handleReportResponse(response)
   RCC -> UI ++ : showAlert("SLA Report", "Report is ready to view", false)
   return
   deactivate RCC
@@ -118,8 +127,9 @@ end
 loop for each month the System Administrator selects (switching between past months)
   Admin -> UI ++ : onViewReportClicked(ReportType.SLA_COMPLIANCE, month)
   UI -> RCC ++ : viewReport(type, targetMonth)
-  RCC -> CL ++ : sendRequest(message)
-  CL ->> SRV ++ : handleMessageFromClient(msg, client)
+  RCC -> CL ++ : sendRequest(VIEW_REPORT, ReportRequest(type, targetMonth))
+  CL ->> SRV ++ : handleMessageFromClient(request, client)
+  note right of SRV : adminId is read from conn.getInfo("userId") (never sent by the client)
   deactivate CL
   deactivate RCC
   deactivate UI
@@ -134,11 +144,11 @@ loop for each month the System Administrator selects (switching between past mon
       RC -> ADAO ++ : insertAuditEntry(adminId, "VIEW_REPORT", reportId, details)
       return
       RC --> SRV : report
-      SRV -> CONN ++ : sendToClient(msg)
-      CONN ->> CL : handleMessageFromServer(msg)
+      SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, report))
+      CONN ->> CL : handleMessageFromServer(response)
       deactivate CONN
       activate CL
-      CL -> RCC ++ : handleReportResponse(message)
+      CL -> RCC ++ : handleReportResponse(response)
       note right of RCC : Builds SlaReportViewData from the reply -\nthe screen never receives the SlaReport entity
       RCC -> UI ++ : displaySlaReport(viewData)
       return
@@ -146,11 +156,11 @@ loop for each month the System Administrator selects (switching between past mon
       deactivate CL
     else report == null (no report generated yet for this month)
       RC --> SRV : null
-      SRV -> CONN ++ : sendToClient(msg)
-      CONN ->> CL : handleMessageFromServer(msg)
+      SRV -> CONN ++ : sendToClient(MessageEnvelope.notFound(request, reason))
+      CONN ->> CL : handleMessageFromServer(response)
       deactivate CONN
       activate CL
-      CL -> RCC ++ : handleReportResponse(message)
+      CL -> RCC ++ : handleReportResponse(response)
       RCC -> UI ++ : showAlert("SLA Report", "No report for this month - generate it on demand", false)
       return
       note right of UI : The administrator can start the\non-demand generation (Part 1)
@@ -160,12 +170,12 @@ loop for each month the System Administrator selects (switching between past mon
   else isAuthorized = false (session expired or role missing)
     RC -> ADAO ++ : insertAuditEntry(adminId, "UNAUTHORIZED_REPORT_ACCESS", 0, details)
     return
-    RC --> SRV : null
-    SRV -> CONN ++ : sendToClient(msg)
-    CONN ->> CL : handleMessageFromServer(msg)
+    RC --> SRV : <<throws SecurityException>>
+    SRV -> CONN ++ : sendToClient(MessageEnvelope.error(request, reason))
+    CONN ->> CL : handleMessageFromServer(response)
     deactivate CONN
     activate CL
-    CL -> RCC ++ : handleReportResponse(message)
+    CL -> RCC ++ : handleReportResponse(response)
     RCC -> UI ++ : showAlert("Access Denied", message, true)
     return
     deactivate RCC

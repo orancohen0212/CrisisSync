@@ -4,7 +4,7 @@ import common.entity.Equipment;
 import common.enums.EquipmentStatus;
 import common.enums.EquipmentType;
 import common.protocol.MessageAction;
-import common.protocol.ProtocolMessage;
+import il.ac.braude.ocsfplus.protocol.MessageEnvelope;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -15,7 +15,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Unit and integration-style tests for {@link ResourceClientControl} using {@link FakeCrisisSyncClient}.
+ * Unit and integration-style tests for {@link ResourceClientControl} using {@link FakeCrisisSyncClient}
+ * over the OCSF+ {@link MessageEnvelope} / {@code CompletableFuture} / {@code onPush} contract.
  */
 class ResourceClientControlTest {
 
@@ -28,9 +29,10 @@ class ResourceClientControlTest {
 
         control.fetchAllEquipment();
 
-        ProtocolMessage sent = fakeClient.getLastSentMessage();
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
         assertNotNull(sent);
-        assertEquals(MessageAction.GET_EQUIPMENT, sent.getAction());
+        assertTrue(sent.isAction(MessageAction.GET_EQUIPMENT));
+        assertNotNull(sent.getCorrelationId());
         assertNull(sent.getPayload());
     }
 
@@ -38,16 +40,18 @@ class ResourceClientControlTest {
     void getEquipmentResponseMapsEntitiesToRowViewData() {
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
         ResourceClientControl control = new ResourceClientControl(fakeClient);
-        fakeClient.setResourceClientControl(control);
         RecordingInventoryView view = new RecordingInventoryView();
         control.setInventoryView(view);
+
+        control.fetchAllEquipment();
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
 
         LocalDateTime now = LocalDateTime.of(2026, 12, 8, 10, 15, 0);
         ArrayList<Equipment> serverRows = new ArrayList<>();
         serverRows.add(new Equipment(101, EquipmentType.AMBULANCE, EquipmentStatus.AVAILABLE, 1, 420, now, 1));
         serverRows.add(new Equipment(102, EquipmentType.FIRE_TRUCK, EquipmentStatus.RESERVED, 2, 890, now, 3));
 
-        fakeClient.simulateServerMessage(ProtocolMessage.success(MessageAction.GET_EQUIPMENT, serverRows));
+        fakeClient.simulateServerMessage(MessageEnvelope.ok(sent, serverRows));
 
         assertEquals(1, view.tableSnapshots.size());
         List<EquipmentRowViewData> displayed = view.lastRows();
@@ -68,12 +72,12 @@ class ResourceClientControlTest {
 
         control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 4, 2);
 
-        ProtocolMessage sent = fakeClient.getLastSentMessage();
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
         assertNotNull(sent);
-        assertEquals(MessageAction.UPDATE_EQUIPMENT, sent.getAction());
+        assertTrue(sent.isAction(MessageAction.UPDATE_EQUIPMENT));
         assertInstanceOf(Equipment.class, sent.getPayload());
 
-        Equipment payload = (Equipment) sent.getPayload();
+        Equipment payload = sent.payloadAs(Equipment.class);
         assertEquals(101, payload.getEquipmentId());
         assertEquals(EquipmentStatus.RESERVED, payload.getStatus());
         assertEquals(4, payload.getCurrentStationId());
@@ -84,13 +88,15 @@ class ResourceClientControlTest {
     void updateSuccessShowsNonErrorSuccessAlert() {
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
         ResourceClientControl control = new ResourceClientControl(fakeClient);
-        fakeClient.setResourceClientControl(control);
         RecordingInventoryView view = new RecordingInventoryView();
         control.setInventoryView(view);
 
+        control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 3, 1);
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
+
         Equipment updated = new Equipment(
                 101, EquipmentType.AMBULANCE, EquipmentStatus.RESERVED, 3, 420, LocalDateTime.now(), 2);
-        fakeClient.simulateServerMessage(ProtocolMessage.success(MessageAction.UPDATE_EQUIPMENT, updated));
+        fakeClient.simulateServerMessage(MessageEnvelope.ok(sent, updated));
 
         assertEquals(1, view.alerts.size());
         RecordedAlert alert = view.alerts.get(0);
@@ -100,17 +106,16 @@ class ResourceClientControlTest {
     }
 
     @Test
-    void broadcastUpdateAutomaticallyUpdatesTable() {
+    void broadcastUpdatePushAutomaticallyUpdatesTableViaOnPush() {
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
         ResourceClientControl control = new ResourceClientControl(fakeClient);
-        fakeClient.setResourceClientControl(control);
         RecordingInventoryView view = new RecordingInventoryView();
         control.setInventoryView(view);
 
         ArrayList<Equipment> pushed = new ArrayList<>();
         pushed.add(new Equipment(101, EquipmentType.AMBULANCE, EquipmentStatus.RESERVED, 2, 420, LocalDateTime.now(), 2));
 
-        fakeClient.simulateServerMessage(ProtocolMessage.broadcast(pushed));
+        fakeClient.simulateServerMessage(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, pushed));
 
         assertEquals(1, view.tableSnapshots.size());
         assertEquals(EquipmentStatus.RESERVED, view.lastRows().get(0).getStatus());
@@ -120,19 +125,23 @@ class ResourceClientControlTest {
     }
 
     @Test
-    void conflictErrorRefreshesTableAndShowsConflictAlert() {
+    void conflictReplyWithUnicastPushRefreshesTableAndShowsConflictAlert() {
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
         ResourceClientControl control = new ResourceClientControl(fakeClient);
-        fakeClient.setResourceClientControl(control);
         RecordingInventoryView view = new RecordingInventoryView();
         control.setInventoryView(view);
+
+        control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 3, 1);
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
 
         ArrayList<Equipment> latestRows = new ArrayList<>();
         latestRows.add(new Equipment(
                 101, EquipmentType.AMBULANCE, EquipmentStatus.RESERVED, 2, 420, LocalDateTime.now(), 2));
 
+        // Server sends unicast BROADCAST_UPDATE push before CONFLICT reply (which has payload == null).
+        fakeClient.simulateServerMessage(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, latestRows));
         fakeClient.simulateServerMessage(
-                ProtocolMessage.conflict("Equipment #101 already reserved by station 2", latestRows));
+                MessageEnvelope.conflict(sent, "Equipment #101 already reserved by station 2"));
 
         assertEquals(1, view.tableSnapshots.size());
         assertEquals(2, view.lastRows().get(0).getVersion());
@@ -141,6 +150,29 @@ class ResourceClientControlTest {
         assertEquals("Conflict", alert.title());
         assertTrue(alert.isError());
         assertTrue(alert.message().contains("101"));
+    }
+
+    @Test
+    void errorResponseShowsErrorAlert() {
+        FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
+        ResourceClientControl control = new ResourceClientControl(fakeClient);
+        RecordingInventoryView view = new RecordingInventoryView();
+        control.setInventoryView(view);
+
+        control.fetchAllEquipment();
+        fakeClient.simulateServerMessage(MessageEnvelope.error(fakeClient.getLastSentMessage(), "DB unavailable"));
+
+        control.updateEquipmentStatus(999, EquipmentStatus.RESERVED, 2, 1);
+        fakeClient.simulateServerMessage(MessageEnvelope.notFound(fakeClient.getLastSentMessage(), "Equipment #999 not found"));
+
+        assertEquals(2, view.alerts.size());
+        assertEquals("Error", view.alerts.get(0).title());
+        assertTrue(view.alerts.get(0).isError());
+        assertTrue(view.alerts.get(0).message().contains("DB unavailable"));
+
+        assertEquals("Update Failed", view.alerts.get(1).title());
+        assertTrue(view.alerts.get(1).isError());
+        assertTrue(view.alerts.get(1).message().contains("999"));
     }
 
     @Test
@@ -157,6 +189,8 @@ class ResourceClientControlTest {
         assertEquals(2, view.alerts.size());
         assertEquals("Connection Error", view.alerts.get(0).title());
         assertTrue(view.alerts.get(0).isError());
+        assertEquals("Connection Error", view.alerts.get(1).title());
+        assertTrue(view.alerts.get(1).isError());
     }
 
     @Test
@@ -165,13 +199,11 @@ class ResourceClientControlTest {
 
         FakeCrisisSyncClient clientA = new FakeCrisisSyncClient(store);
         ResourceClientControl controlA = new ResourceClientControl(clientA);
-        clientA.setResourceClientControl(controlA);
         RecordingInventoryView viewA = new RecordingInventoryView();
         controlA.setInventoryView(viewA);
 
         FakeCrisisSyncClient clientB = new FakeCrisisSyncClient(store);
         ResourceClientControl controlB = new ResourceClientControl(clientB);
-        clientB.setResourceClientControl(controlB);
         RecordingInventoryView viewB = new RecordingInventoryView();
         controlB.setInventoryView(viewB);
 
