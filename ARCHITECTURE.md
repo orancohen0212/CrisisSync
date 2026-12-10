@@ -28,7 +28,7 @@ The Assignment 2 prototype persists equipment state in a MySQL 8.0 database (`cr
 In accordance with the layered ECB architecture, database credentials and JDBC dependencies (`mysql-connector-j`) exist **exclusively on the server module** (`server.dao`); the client module never connects directly to MySQL.
 
 `DBConnection` encapsulates JDBC connection creation with the following design choices:
-- **Per-Operation Connections (Thread Safety):** Each DAO operation opens a fresh `java.sql.Connection` via `DBConnection.getConnection()` and closes it automatically using `try-with-resources`. Because OCSF dispatches concurrent client requests on separate worker threads, opening a dedicated connection per operation prevents thread contention and state corruption on shared JDBC connections.
+- **Per-Operation Connections (Thread Safety):** Each DAO operation opens a fresh `java.sql.Connection` via `DBConnection.getConnection()` and closes it automatically using `try-with-resources`. Because OCSF+ dispatches concurrent client requests on separate worker threads, opening a dedicated connection per operation prevents thread contention and state corruption on shared JDBC connections.
 - **Externalized Configuration (Security & Portability):** Default settings point to `localhost:3306/crisissync_proto` (`root`), while the JDBC URL, username, and password can be overridden via JVM system properties (`crisissync.db.*`), environment variables (`CRISISSYNC_DB_*`), or explicit constructor injection. This keeps personal credentials out of version control and allows seamless execution across lab machines during the live defense.
 
 ### 4.3 Data Access & Optimistic Locking (`JdbcResourceDAO` & `ResourceControl`)
@@ -54,8 +54,8 @@ To prevent **Race Conditions** when multiple dispatchers attempt to update or re
      This still prevents concurrent lost updates via `version`, while allowing already `Reserved` or `OutOfService` items (such as `#103` and `#105`) to be released back to `Available`.
 3. **Conflict Detection (`ResourceControl.updateEquipmentStatus`):**  
    `ResourceControl` is called directly by `CrisisSyncServer` and delegates persistence to `ResourceDAO`:
-   - If `executeUpdate()` returns **`1`**, the requesting client won the atomic InnoDB row update → `updateEquipmentStatus(...)` returns `true`, enabling the server to confirm success and broadcast the fresh state (`BROADCAST_UPDATE`) to all connected clients.
-   - If `executeUpdate()` returns **`0`**, another transaction already modified the row (incrementing `version` or changing `status`) → `updateEquipmentStatus(...)` returns `false`, enabling the server to send a targeted `CONFLICT_ERROR` with the latest database snapshot to the losing client.
+   - If `executeUpdate()` returns **`1`**, the requesting client won the atomic InnoDB row update → `updateEquipmentStatus(...)` returns `true`, enabling the server to confirm success (`MessageEnvelope.ok(...)` / `ResponseStatus.OK`) and broadcast the fresh state (`BROADCAST_UPDATE`) to all connected clients.
+   - If `executeUpdate()` returns **`0`**, another transaction already modified the row (incrementing `version` or changing `status`) → `updateEquipmentStatus(...)` returns `false`, enabling the server to send a unicast `BROADCAST_UPDATE` push with the latest database snapshot followed by `MessageEnvelope.conflict(...)` (`ResponseStatus.CONFLICT`) to the losing client.
 
 ### 4.4 Concurrency Verification (JUnit 5)
 The optimistic locking behavior is verified at two levels:
