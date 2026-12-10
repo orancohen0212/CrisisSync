@@ -13,6 +13,7 @@ package common.protocol
 package common.entity
 package common.enums
 package javafx <<framework>>
+package ocsfplus <<framework>>
 package ocsf <<framework>>
 package jdbc <<library>>
 
@@ -23,7 +24,7 @@ client.boundary ..> javafx : <<import>>
 client.control ..> common.protocol : <<import>>
 client.control ..> common.entity : <<import>>
 client.control ..> common.enums : <<import>>
-client.control ..> ocsf : <<import>>
+client.control ..> ocsfplus : <<import>>
 
 ' ---- server side: every arrow points down, never to the client packages
 server.boundary ..> server.control : <<access>>
@@ -33,13 +34,17 @@ server.control ..> server.integration : <<access>>
 server.control ..> common.protocol : <<import>>
 server.control ..> common.entity : <<import>>
 server.control ..> common.enums : <<import>>
+server.control ..> ocsfplus : <<import>>
 server.control ..> ocsf : <<import>>
 server.dao ..> common.entity : <<import>>
 server.dao ..> common.enums : <<import>>
 server.dao ..> jdbc : <<import>>
 
+' ---- communication framework
+ocsfplus ..> ocsf : <<import>>
+
 ' ---- shared
-common.protocol ..> common.entity : <<import>>
+common.protocol ..> common.enums : <<import>>
 common.entity ..> common.enums : <<import>>
 
 note right of client.boundary
@@ -49,7 +54,7 @@ note right of client.boundary
 end note
 
 note right of client.control
-  CrisisSyncClient (extends ocsf AbstractClient),
+  CrisisSyncClient (extends ocsfplus EnhancedClient),
   AuthClientControl, DispatchClientControl,
   ResourceClientControl, ReportClientControl,
   view interfaces (AuthView, DispatchView, TaskBoardView,
@@ -63,7 +68,7 @@ note right of server.boundary
 end note
 
 note right of server.control
-  CrisisSyncServer (extends ocsf AbstractServer),
+  CrisisSyncServer (extends ocsfplus EnhancedServer),
   AuthControl, EventControl, ReservationControl,
   TaskLifecycleControl, ResourceControl, ReportControl,
   ReportScheduler, DataLoaderControl,
@@ -85,7 +90,17 @@ note right of server.integration
 end note
 
 note right of common.protocol
-  ProtocolMessage, MessageAction
+  MessageAction,
+  ReservePackageRequest, ReportRequest
+  (application action codes & Serializable request DTOs
+  carried inside ocsfplus MessageEnvelope)
+end note
+
+note right of ocsfplus
+  il.ac.braude.ocsfplus:
+  EnhancedClient, EnhancedServer,
+  ClientSessionManager, RequestHandler,
+  MessageEnvelope, ResponseStatus
 end note
 
 note right of common.entity
@@ -104,7 +119,10 @@ note bottom of jdbc
   layer to the control layer and from the control layer to
   the data / shared layers - no cycles. Client and server
   packages never depend on each other: they share only the
-  common.* packages and talk only through OCSF messages.
+  common.* packages and talk only through OCSF+ (MessageEnvelope) over OCSF.
+  On the client side, client.control depends only on ocsfplus without
+  importing ocsf directly; on the server side, server.control also imports
+  ocsf (ConnectionToClient) for RequestHandler and lifecycle hook signatures.
   The controls reach the screens only through view interfaces
   that the control layer declares (Dependency Inversion).
   Only the server data layer (server.dao) uses JDBC.

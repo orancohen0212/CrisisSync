@@ -12,24 +12,17 @@
 
     <artifactId>client</artifactId>
     <name>CrisisSync Client</name>
-    <description>OCSF client, client control layer, and JavaFX LoginUI / LogisticsUI (no JDBC or server dependencies)</description>
+    <description>OCSF+ client, client control layer, and JavaFX LoginUI / LogisticsUI (no JDBC or server dependencies)</description>
 
     <dependencies>
         <dependency>
             <groupId>il.ac.braude.crisissync</groupId>
             <artifactId>common</artifactId>
         </dependency>
-        <!--
-            OCSF Framework (from course Moodle):
-            Place OCSF.jar in ../libs/OCSF.jar and uncomment below (or add an 'ocsf' module).
         <dependency>
-            <groupId>edu.ocsf</groupId>
-            <artifactId>ocsf</artifactId>
-            <version>1.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/../libs/OCSF.jar</systemPath>
+            <groupId>il.ac.braude</groupId>
+            <artifactId>braude-ocsf-plus</artifactId>
         </dependency>
-        -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

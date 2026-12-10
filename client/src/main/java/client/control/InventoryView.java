@@ -15,7 +15,16 @@ public interface InventoryView {
     void refreshView();
 
     /**
-     * Displays an informational or error alert dialog to the user.
+     * Displays feedback to the user.
+     *
+     * <p>Prototype convention used by {@code ResourceClientControl}:
+     * <ul>
+     *   <li>Successful update: {@code showAlert("Success", message, false)} -
+     *       {@code LogisticsUI} shows it as a green confirmation label.</li>
+     *   <li>Race Condition conflict: {@code showAlert("Conflict", message, true)} -
+     *       {@code LogisticsUI} shows a Conflict Alert dialog.</li>
+     * </ul>
+     * Implementations must run UI changes on the JavaFX Application Thread ({@code Platform.runLater}).
      *
      * @param title   dialog title
      * @param message alert body text

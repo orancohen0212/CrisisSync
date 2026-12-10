@@ -15,15 +15,15 @@
 אב-טיפוס קטן שמטפל **רק בטבלת Equipment**. הוא לא כל מערכת CrisisSync.
 
 1. **מסד נתונים.** מריצים ב-MySQL Workbench את סקריפט ה-SQL מההנחיות (עמ' 4), כמו שהוא. שומרים אותו גם כקובץ `crisissync_proto.sql` במאגר.
-2. **שרת (OCSF + JDBC):**
+2. **שרת (OCSF+ + JDBC):**
    - השרת מאזין על פורט, ופרטי ההתחברות ל-MySQL נמצאים **רק בו**.
    - שכבת DAO עם PreparedStatement מטפלת בפעולות:
      - שליפת כל הציוד (SELECT).
      - עדכון status ו-current_station_id, עם `last_status_update = NOW()`.
    - **מניעת Race Condition.** מומלצת אופציה א' (נעילה אופטימית), כי היא מתאימה למתודה `updateEquipmentStatusOptimistic(..., expectedVersion)` שכבר יש במודל:
-     - השרת מריץ `UPDATE ... WHERE equipment_id=? AND status='Available' AND version=?`, ומעלה את `version` ב-1.
-     - אם הפקודה מחזירה 1: העדכון הצליח, והשרת עושה `sendToAllClients`.
-     - אם היא מחזירה 0: השרת שולח Conflict רק ללקוח שנכשל.
+     - השרת מריץ `UPDATE ... WHERE equipment_id=? AND version=?` (ובשריון ל-`Reserved` גם `AND status='Available'`), ומעלה את `version` ב-1.
+     - אם הפקודה מחזירה 1: העדכון הצליח, והשרת משדר `getSessionManager().broadcast(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, ...))` ומחזיר `MessageEnvelope.ok(request, updated)`.
+     - אם היא מחזירה 0: השרת שולח קודם Unicast push עם הרשימה העדכנית (`getSessionManager().sendToClient(client, MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, ...))`) ומיד מחזיר `MessageEnvelope.conflict(request, reason)` רק ללקוח שנכשל.
 3. **ממשק השרת (JavaFX):**
    - טבלה של הלקוחות המחוברים: IP, Host Name וסטטוס CONNECTED/DISCONNECTED, שמתעדכנת מיד בניתוק.
    - יומן (TextArea) שמתעד כל בקשה, כל SELECT ו-UPDATE, מי זכה ומי נחסם.
@@ -32,14 +32,14 @@
    - **TableView של הציוד.** בחירת שורה, בחירת סטטוס מ-ComboBox (Available / Reserved / OutOfService), הזנת מספר תחנה ולחיצה על "עדכן".
    - **משוב:** הודעה ירוקה בהצלחה, ו-Conflict Alert בהתנגשות.
    - **עדכון אוטומטי:** הטבלה מתעדכנת מעצמה כשמגיע broadcast, בלי כפתור Refresh.
-5. **שני קובצי JAR נפרדים:** `G<NN>_Prototype_Server.jar` ו-`G<NN>_Prototype_Client.jar`. הם נבנים על BellSoft Liberica **Full** JDK 25, שכולל את JavaFX, ומכילים את OCSF ו-MySQL Connector/J.
+5. **שני קובצי JAR נפרדים:** `G<NN>_Prototype_Server.jar` ו-`G<NN>_Prototype_Client.jar`. הם נבנים על BellSoft Liberica **Full** JDK 25, שכולל את JavaFX, ומכילים את OCSF+ (`braude-ocsf-plus`) ו-MySQL Connector/J.
 6. **תרגול של תרחיש ההגנה על 4 מחשבים:**
    1. חיבור וניתוק לקוח, ובדיקה שהסטטוס מתעדכן בשרת.
    2. פעולת READ.
    3. פעולת WRITE עם סנכרון חי, ובדיקה ב-Workbench.
    4. שלושה לקוחות מעדכנים את פריט 101 לתחנות שונות **באותו רגע**. רק אחד מצליח, השניים האחרים מקבלים Conflict, וכל המסכים מציגים את אותו מצב שיש ב-DB.
 
-> **כדאי לקרוא לקוד באותם שמות כמו במודל:** CrisisSyncServer, CrisisSyncClient, ResourceClientControl, LogisticsUI, ServerMonitorUI, ResourceDAO, ProtocolMessage, MessageAction (GET_EQUIPMENT / UPDATE_EQUIPMENT), EquipmentRowViewData, ClientConnectionViewData. בהגנה בודקים את "ההתאמה בין UML לקוד".
+> **כדאי לקרוא לקוד באותם שמות כמו במודל:** CrisisSyncServer (`extends EnhancedServer`), CrisisSyncClient (`extends EnhancedClient`), ResourceClientControl, LogisticsUI, ServerMonitorUI, ResourceDAO, MessageEnvelope / ResponseStatus, MessageAction (GET_EQUIPMENT / UPDATE_EQUIPMENT / BROADCAST_UPDATE), EquipmentRowViewData, ClientConnectionViewData. בהגנה בודקים את "ההתאמה בין UML לקוד".
 
 ### 2.2 חלק ג' – SCRUM ותיעוד (15%)
 1. **`SPRINT_BACKLOG.md`**
@@ -78,10 +78,17 @@
 ### 3. חלוקת עבודה בין 4 שותפים
 | שותף | אחריות קוד מרכזית | בדיקות ואינטגרציה | חלק בתיעוד (באנגלית בלבד) |
 | :--- | :--- | :--- | :--- |
-| **שותף 1**<br>Database & Concurrency | • סכמת MySQL + נתוני דוגמה (`schema.sql`)<br>• ניהול חיבורים (`DBConnection`)<br>• שכבת ה-DAO (`EquipmentDAO`): שליפות, סינון ו-`UPDATE` עם Optimistic Locking (`WHERE equipment_id=? AND version=?`, ותוספת `AND status='Available'` **רק** כשהסטטוס החדש הוא `Reserved`). | בדיקות יחידה וסימולציית Race Condition (שני עדכונים מקביליים על אותו פריט) + אינטגרציה מול השרת. | חלק ה-Database, ה-ERD ומנגנון ה-Concurrency ב-`ARCHITECTURE.md`. |
-| **שותף 2**<br>OCSF Server & Logic | • מימוש `LogisticsServer` (יורש מ-`AbstractServer`)<br>• ניתוב הודעות (`ProtocolMessage`) לשכבת ה-DAO<br>• טיפול בשגיאות, ניהול לקוחות מחוברים, שידור עדכונים (Broadcast) והעברת אירועים ל-`ServerMonitorUI`. | בדיקת שרת מול DAO אמיתי (או Stub בהתחלה) + הובלת אינטגרציית צד-שרת. | חלק ארכיטקטורת השרת והפרוטוקול ב-`ARCHITECTURE.md`. |
-| **שותף 3**<br>Client UI (`LogisticsUI`) | • ממשק הלקוח המלא ב-JavaFX (`TableView`, חיפוש/סינון, פעולות שריון/שחרור/עדכון סטטוס, חלונות `Alert` במקרה של התנגשות גרסאות)<br>• עטיפת כל עדכוני ה-UI ב-`Platform.runLater(...)`. | עבודה ובדיקות מול Stub של `LogisticsClient` עד האינטגרציה, ואז חיבור ללקוח האמיתי. | חלק ה-Client UI / UX והסבר שימוש ב-`ARCHITECTURE.md` / `README.md`. |
-| **שותף 4**<br>OCSF Client, Monitor UI & Packaging | • מימוש `LogisticsClient` (יורש מ-`AbstractClient`) + ממשק Callbacks ל-`LogisticsUI`<br>• ממשק `ServerMonitorUI` ב-JavaFX (לוג חי, לקוחות מחוברים, הפעלה/עצירה של השרת עם `Platform.runLater`)<br>• אריזת שני ה-JAR-ים (Client + Server כולל JavaFX, OCSF ו-MySQL Connector/J). | הובלת אינטגרציית צד-לקוח (`LogisticsClient` ↔ `LogisticsUI`) + ניסוי בניית JAR מוקדם (עד 9.12–10.12). | ריכוז `SPRINT_BACKLOG.md` (כל אחד מעדכן את המשימות שלו) + הוראות Build & Run ב-`README.md`. |
+| **שותף 1**<br>Database & Concurrency | • סקריפט ה-SQL של ההנחיות (`sql/crisissync_proto.sql`, כבר במאגר)<br>• `JdbcResourceDAO` (מממש את `ResourceDAO`, ב-`server.dao`) כולל פתיחת חיבור JDBC: שליפה ו-`UPDATE` עם Optimistic Locking (`WHERE equipment_id=? AND version=?`, ותוספת `AND status='Available'` **רק** כשהסטטוס החדש הוא `Reserved`)<br>• `ResourceControl` (ב-`server.control`): `getAllEquipment()`, `updateEquipmentStatus(...)` שמחזיר `true` לזוכה ו-`false` ל-Conflict (שגיאת DB נזרקת כ-RuntimeException). | בדיקות יחידה וסימולציית Race Condition (3 threads מעדכנים את פריט 101) + אינטגרציה מול השרת. | חלק ה-Database, ה-ERD ומנגנון ה-Concurrency ב-`ARCHITECTURE.md`. |
+| **שותף 2**<br>OCSF+ Server & Logic | • `CrisisSyncServer` (יורש מ-`EnhancedServer`, ב-`server.control`)<br>• רישום handlers (`registerHandler`) ל-`GET_EQUIPMENT` ו-`UPDATE_EQUIPMENT` והאצלה ל-`ResourceControl` (לא ישירות ל-DAO)<br>• `getSessionManager().broadcast(MessageEnvelope.push(BROADCAST_UPDATE, ...))` + `MessageEnvelope.ok(...)` לזוכה; Unicast push של הרשימה העדכנית + `MessageEnvelope.conflict(...)` למפסיד<br>• ניהול לקוחות מחוברים: דריסת `onClientConnected(clientId, client)` ו-`onClientDisconnected(clientId, client, reason)` (ה-`EnhancedServer` כבר מטפל גם בניתוק פתאומי), שמירת IP/Host והעברת `clientId` ל-`ClientConnectionViewData`<br>• דיווח ל-`ServerMonitorView`. | בדיקת שרת מול `ResourceControl` עם `ResourceDAO` מדומה בזיכרון + `ServerMonitorView` מדומה שמדפיס לקונסול; הובלת אינטגרציית צד-שרת. | חלק ארכיטקטורת השרת והפרוטוקול ב-`ARCHITECTURE.md`. |
+| **שותף 3**<br>Client UI & Client Control | • `LoginUI` (שדות IP ו-Port, **בלי localhost בקוד**)<br>• `LogisticsUI` (יורש מ-`JavaFxView`, מממש `InventoryView`): `TableView`, `ComboBox` סטטוס, שדה תחנה, הודעה ירוקה בהצלחה, Conflict Alert, רענון אוטומטי<br>• `ResourceClientControl` (ב-`client.control`): רישום `client.onPush(BROADCAST_UPDATE, ...)` בבנאי, שליחת `GET_EQUIPMENT`/`UPDATE_EQUIPMENT` דרך `client.sendRequest(...)` (`CompletableFuture<MessageEnvelope>`), המרת `Equipment` ל-`EquipmentRowViewData`, טיפול ב-`OK`/`CONFLICT`/`ERROR`/`IOException`<br>• כל עדכוני ה-UI בתוך `Platform.runLater(...)`. | עבודה ובדיקות מול `FakeCrisisSyncClient extends CrisisSyncClient` (בתיקיית הבדיקות, כולל קריאה ישירה ל-`handleMessageFromServer`) עד האינטגרציה, ואז חיבור ללקוח האמיתי. | חלק ה-Client UI / UX והסבר שימוש ב-`ARCHITECTURE.md` / `README.md`. |
+| **שותף 4**<br>OCSF+ Client, Monitor UI & Packaging | • `CrisisSyncClient` (יורש מ-`EnhancedClient`, ב-`client.control`): `connectToServer` (בלי רישום כפול של `onPush` ובלי `isClientConnected`), שימוש ב-`setOnDisconnected` לטיפול בניתוק<br>• `ServerMonitorUI` (מממש `ServerMonitorView`): טבלת לקוחות מחוברים (כולל `clientId`), יומן חי, עם `Platform.runLater`<br>• `ServerLauncher` ו-`ClientLauncher` (ב-`server.boundary` / `client.boundary`)<br>• אריזת שני ה-JAR-ים עם maven-shade (כולל `braude-ocsf-plus` ו-MySQL Connector/J). | הובלת אינטגרציית צד-לקוח (`CrisisSyncClient` ↔ `ResourceClientControl`) + ניסוי בניית JAR מוקדם (עד 9.12–10.12). | ריכוז `SPRINT_BACKLOG.md` (כל אחד מעדכן את המשימות שלו) + הוראות Build & Run ב-`README.md`. |
+
+#### נקודת התחלה במאגר (6.12)
+- **השמות בקוד = השמות בדיאגרמת המחלקות.** לא מוסיפים ממשקים או מחלקות שלא מופיעים במודל.
+- כבר קיימים ומתקמפלים: מודול `braude-ocsf-plus`, חבילת `common`, הממשקים `ResourceDAO`, `ServerMonitorView`, `InventoryView`, ה-ViewData, ו-`JavaFxView`.
+- **שלדים עם חתימות סופיות** (הגוף זורק `UnsupportedOperationException` עד שהבעלים כותב אותו): `ResourceControl` (שותף 1), `CrisisSyncClient` (שותף 4), `ResourceClientControl` (שותף 3). לא משנים חתימה בלי לעדכן את כולם.
+- **משוב בלקוח:** `showAlert("Success", msg, false)` מוצג ב-`LogisticsUI` כתווית ירוקה; `showAlert("Conflict", msg, true)` מוצג כ-Conflict Alert.
+- כל אחד עובד בקבצים שלו בלבד, וכל stub/fake נכתב בתיקיית `src/test` של המודול שלו.
 
 ### עבודה משותפת לכולם (לא נספרת בחלוקה)
 - **6.12 (היום):** ישיבת חוזה, הקמת GitHub ו-`.gitignore`, כתיבת ודחיפת `common` (שעה-שעתיים).

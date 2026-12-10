@@ -97,11 +97,20 @@ enum MessageAction {
   GENERATE_REPORT
   VIEW_REPORT
   BROADCAST_UPDATE
-  CONFLICT_ERROR
+  TASKS_UPDATED
+  REPORT_READY
+}
+
+enum ResponseStatus {
+  OK
+  CONFLICT
+  NOT_FOUND
+  BAD_REQUEST
+  ERROR
 }
 
 ' =========================================================
-' 2. INFRASTRUCTURE BASE CLASSES (OCSF keeps its library signatures)
+' 2. INFRASTRUCTURE BASE CLASSES (OCSF & OCSF+ keep their library signatures)
 ' =========================================================
 abstract class JavaFxView <<boundary>> {
   # stageTitle : String
@@ -112,24 +121,74 @@ abstract class JavaFxView <<boundary>> {
 abstract class AbstractClient <<control>> {
   # host : String
   # port : int
-  + openConnection() : void
-  + sendToServer(msg : Object) : void
+  + openConnection() : void {leaf}
+  + sendToServer(msg : Object) : void {leaf}
+  + isConnected() : boolean {leaf}
   # {abstract} handleMessageFromServer(msg : Object) : void
 }
 
 abstract class AbstractServer <<control>> {
   # port : int
-  + listen() : void
+  + listen() : void {leaf}
   + sendToAllClients(msg : Object) : void
   # {abstract} handleMessageFromClient(msg : Object, client : ConnectionToClient) : void
   # clientConnected(client : ConnectionToClient) : void
   # clientDisconnected(client : ConnectionToClient) : void
+  # clientException(client : ConnectionToClient, exception : Throwable) : void
 }
 
 class ConnectionToClient <<control>> {
   - clientHost : String
-  + sendToClient(msg : Object) : void
-  + close() : void
+  + sendToClient(msg : Object) : void {leaf}
+  + setInfo(infoType : String, info : Object) : void
+  + getInfo(infoType : String) : Object
+  + close() : void {leaf}
+}
+
+class EnhancedClient <<control>> {
+  - pendingRequests : Map<String, CompletableFuture<MessageEnvelope>>
+  - pushListeners : Map<String, List<Consumer<MessageEnvelope>>>
+  - onDisconnectedCallback : Consumer<String>
+  + connect() : void
+  + disconnect() : void
+  + onPush(action : Enum<?>, listener : Consumer<MessageEnvelope>) : void
+  + setOnDisconnected(callback : Consumer<String>) : void
+  + sendRequest(action : Enum<?>, payload : Serializable) : CompletableFuture<MessageEnvelope>
+  + sendRequestSync(action : Enum<?>, payload : Serializable, timeoutSeconds : long) : MessageEnvelope
+  # handleMessageFromServer(msg : Object) : void
+  # connectionClosed() : void
+  # connectionException(exception : Exception) : void
+}
+
+abstract class EnhancedServer <<control>> {
+  - handlers : Map<String, RequestHandler>
+  - sessionManager : ClientSessionManager
+  + getSessionManager() : ClientSessionManager
+  # registerHandler(action : Enum<?>, handler : RequestHandler) : void
+  # onClientConnected(clientId : String, client : ConnectionToClient) : void
+  # onClientDisconnected(clientId : String, client : ConnectionToClient, reason : String) : void
+  # clientConnected(client : ConnectionToClient) : void {leaf}
+  # clientDisconnected(client : ConnectionToClient) : void {leaf}
+  # clientException(client : ConnectionToClient, exception : Throwable) : void {leaf}
+  # handleMessageFromClient(msg : Object, client : ConnectionToClient) : void {leaf}
+}
+
+class ClientSessionManager <<control>> {
+  - clientsById : Map<String, ConnectionToClient>
+  - groups : Map<String, Set<ConnectionToClient>>
+  + registerClient(client : ConnectionToClient) : String
+  + unregisterClient(client : ConnectionToClient) : void
+  + joinGroup(groupName : String, client : ConnectionToClient) : void
+  + leaveGroup(groupName : String, client : ConnectionToClient) : void
+  + sendToClient(client : ConnectionToClient, message : MessageEnvelope) : boolean
+  + sendToGroup(groupName : String, message : MessageEnvelope) : int
+  + broadcast(message : MessageEnvelope) : int
+  + getClientId(client : ConnectionToClient) : String
+  + getConnectedCount() : int
+}
+
+interface RequestHandler <<control>> {
+  + handle(request : MessageEnvelope, client : ConnectionToClient) : MessageEnvelope
 }
 
 abstract class JdbcBaseDAO <<boundary>> {
@@ -232,6 +291,7 @@ interface UserDAO <<boundary>> {
 
 interface ResourceDAO <<boundary>> {
   + findAllEquipment() : List<Equipment>
+  + findAllResources() : List<Resource>
   + findResourcesByIds(resourceIds : List<Integer>) : List<Resource>
   + lockAndReserveResources(resourceIds : List<Integer>, taskId : int) : boolean
   + swapReservedResource(taskId : int, faultyResourceId : int, replacementResourceId : int) : boolean
@@ -255,6 +315,7 @@ interface EventTaskDAO <<boundary>> {
   + findPackageForTask(taskId : int) : ResourcePackage
   + findActiveTaskByPersonnel(personnelId : int) : Task
   + findEventWithTasks(eventId : int) : EmergencyEvent
+  + findEventTasksByTaskId(taskId : int) : List<Task>
   + findClosedEventsInMonth(targetMonth : String) : List<EmergencyEvent>
   + findEventHistory(filters : Map<String, String>) : List<EmergencyEvent>
 }
@@ -381,6 +442,7 @@ class EventDetailsViewData <<boundary>> {
 }
 
 class ClientConnectionViewData <<boundary>> {
+  - clientId : String
   - hostName : String
   - ipAddress : String
   - connected : boolean
@@ -390,10 +452,7 @@ class ClientConnectionViewData <<boundary>> {
 ' 4. CONTROL CLASSES (CLIENT & SERVER)
 ' =========================================================
 class CrisisSyncClient <<control>> {
-  - connected : boolean
   + connectToServer(host : String, port : int) : void
-  + sendRequest(message : ProtocolMessage) : void
-  # handleMessageFromServer(msg : Object) : void
 }
 
 class AuthClientControl <<control>> {
@@ -401,7 +460,7 @@ class AuthClientControl <<control>> {
   - activeUserRole : UserRole
   + login(username : String, password : String, serverIp : String, serverPort : int) : void
   + logout() : void
-  + handleAuthResponse(message : ProtocolMessage) : void
+  + handleAuthResponse(message : MessageEnvelope) : void
 }
 
 class DispatchClientControl <<control>> {
@@ -416,7 +475,7 @@ class DispatchClientControl <<control>> {
   + submitTaskCancellation(taskId : int) : void
   + cancelEvent(eventId : int) : void
   + closeEvent(eventId : int) : void
-  + handleServerPushUpdate(message : ProtocolMessage) : void
+  + handleServerPushUpdate(message : MessageEnvelope) : void
 }
 
 class ResourceClientControl <<control>> {
@@ -426,7 +485,7 @@ class ResourceClientControl <<control>> {
   + updatePersonnelAvailability(personnelId : int, status : PersonnelStatus) : void
   + reportEquipmentMalfunction(equipmentId : int) : void
   + fetchAssignedTaskDetails() : void
-  + handleResourcePushUpdate(message : ProtocolMessage) : void
+  + handleResourcePushUpdate(message : MessageEnvelope) : void
 }
 
 class ReportClientControl <<control>> {
@@ -436,15 +495,17 @@ class ReportClientControl <<control>> {
   + fetchEventDetails(eventId : int) : void
   + submitInitialDataLoad(filePath : String) : void
   + manageUser(username : String, role : UserRole, active : boolean) : void
-  + handleReportResponse(message : ProtocolMessage) : void
+  + handleReportResponse(message : MessageEnvelope) : void
+  + handleReportReadyPush(message : MessageEnvelope) : void
 }
 
 class CrisisSyncServer <<control>> {
-  - activeConnections : Map<Integer, ConnectionToClient>
-  # handleMessageFromClient(msg : Object, client : ConnectionToClient) : void
-  + broadcastStatusUpdate(updateMsg : ProtocolMessage) : void
-  # clientConnected(client : ConnectionToClient) : void
-  # clientDisconnected(client : ConnectionToClient) : void
+  - clientRows : Map<String, ClientConnectionViewData>
+  - registerHandlers() : void
+  + broadcastStatusUpdate(updateMsg : MessageEnvelope) : void
+  + notifyGroup(groupName : String, pushMsg : MessageEnvelope) : void
+  # onClientConnected(clientId : String, client : ConnectionToClient) : void
+  # onClientDisconnected(clientId : String, client : ConnectionToClient, reason : String) : void
 }
 
 class AuthControl <<control>> {
@@ -478,11 +539,13 @@ class TaskLifecycleControl <<control>> {
   + cancelTaskAndCascade(taskId : int, dispatcherId : int) : int
   + reportTaskCompletion(taskId : int, commanderId : int) : boolean
   + promoteUnblockedDependentTasks(completedTaskId : int) : List<Task>
+  + getEventTasks(taskId : int) : List<Task>
   + getAssignedTaskForPersonnel(personnelId : int) : Task
 }
 
 class ResourceControl <<control>> {
   + getAllEquipment() : List<Equipment>
+  + getAllResources() : List<Resource>
   + getResourceStatuses(resourceIds : List<Integer>) : List<Resource>
   + updateEquipmentStatus(equipmentId : int, status : EquipmentStatus, stationId : int, expectedVersion : int, actorId : int) : boolean
   + transferEquipment(equipmentId : int, targetStationId : int, officerId : int) : boolean
@@ -645,14 +708,34 @@ class ResourceUtilizationReport <<entity>> {
   - utilizationByPersonnelRole : Map<PersonnelRole, Double>
 }
 
-class ProtocolMessage <<entity>> {
-  - messageId : String
-  - action : MessageAction
-  - payload : Serializable
-  - success : boolean
-  - errorMessage : String
-  - senderUserId : int
-  - timestamp : LocalDateTime
+class MessageEnvelope <<entity>> {
+  - action : String {readOnly}
+  - correlationId : String {readOnly}
+  - status : ResponseStatus {readOnly}
+  - payload : Serializable {readOnly}
+  - errorMessage : String {readOnly}
+  + {static} request(action : Enum<?>, payload : Serializable) : MessageEnvelope
+  + {static} ok(request : MessageEnvelope, payload : Serializable) : MessageEnvelope
+  + {static} conflict(request : MessageEnvelope, reason : String) : MessageEnvelope
+  + {static} notFound(request : MessageEnvelope, reason : String) : MessageEnvelope
+  + {static} badRequest(request : MessageEnvelope, reason : String) : MessageEnvelope
+  + {static} error(request : MessageEnvelope, reason : String) : MessageEnvelope
+  + {static} push(action : Enum<?>, payload : Serializable) : MessageEnvelope
+  + {static} serializableList(items : Collection<T>) : ArrayList<T>
+  + payloadAs(expectedType : Class<T>) : T
+  + isPush() : boolean
+  + isOk() : boolean
+  + isAction(expected : Enum<?>) : boolean
+}
+
+class ReservePackageRequest <<entity>> {
+  - taskId : int {readOnly}
+  - resourceIds : ArrayList<Integer> {readOnly}
+}
+
+class ReportRequest <<entity>> {
+  - reportType : ReportType {readOnly}
+  - targetMonth : String {readOnly}
 }
 
 ' =========================================================
@@ -666,8 +749,10 @@ AdminReportUI --|> JavaFxView
 LogisticsUI --|> JavaFxView
 FieldCrewUI --|> JavaFxView
 
-CrisisSyncClient --|> AbstractClient
-CrisisSyncServer --|> AbstractServer
+EnhancedClient --|> AbstractClient
+EnhancedServer --|> AbstractServer
+CrisisSyncClient --|> EnhancedClient
+CrisisSyncServer --|> EnhancedServer
 
 JdbcUserDAO --|> JdbcBaseDAO
 JdbcResourceDAO --|> JdbcBaseDAO
@@ -731,9 +816,14 @@ ResourceClientControl "1" -- "1" CrisisSyncClient : communicates via
 ReportClientControl "1" -- "1" CrisisSyncClient : communicates via
 
 AbstractServer "1" o-- "0..*" ConnectionToClient : manages
-CrisisSyncClient "0..*" -- "1" CrisisSyncServer : TCP/IP OCSF
-CrisisSyncClient "1" -- "0..*" ProtocolMessage : exchanges
-CrisisSyncServer "1" -- "0..*" ProtocolMessage : routes & broadcasts
+EnhancedServer "1" *-- "1" ClientSessionManager : manages sessions via
+EnhancedServer "1" o-- "0..*" RequestHandler : dispatches to
+ClientSessionManager "1" o-- "0..*" ConnectionToClient : tracks active
+EnhancedClient "1" -- "0..*" MessageEnvelope : exchanges
+EnhancedServer "1" -- "0..*" MessageEnvelope : routes & broadcasts
+CrisisSyncClient "0..*" -- "1" CrisisSyncServer : TCP/IP OCSF+
+DispatchClientControl "1" -- "0..*" ReservePackageRequest : creates
+ReportClientControl "1" -- "0..*" ReportRequest : creates
 
 ' Server UI <-> Server Control
 CrisisSyncServer "1" -- "1" ServerMonitorView : reports to
@@ -871,6 +961,34 @@ note bottom of DispatchView
   implement them. Screens receive *ViewData objects built by
   the controls, never entities. ServerMonitorView does the same
   on the server, so client and server code stay fully separate.
+end note
+
+note bottom of EnhancedClient
+  **Client OCSF+ Callbacks & UI Threading**
+  Direct replies resolve via CompletableFuture<MessageEnvelope>
+  returned by sendRequest(...). Server pushes arrive via onPush(...)
+  listeners registered on CrisisSyncClient with a unified payload per action:
+  BROADCAST_UPDATE -> ArrayList<Resource> (broadcast to all stations -> ResourceClientControl / DispatchClientControl),
+  TASKS_UPDATED -> ArrayList<Task> (sendToGroup to "DISPATCHER" & "FIELD_COMMANDER" -> DispatchClientControl),
+  REPORT_READY -> String targetMonth (sendToGroup to "SYSTEM_ADMIN" -> ReportClientControl.handleReportReadyPush).
+  Both callback paths run on the OCSF reader thread, so every JavaFX UI
+  update passes through Platform.runLater(...).
+end note
+
+note bottom of EnhancedServer
+  **OCSF+ Layer, Request Dispatch & Exception Mapping**
+  Extends OCSF without modifying it (Open-Closed Principle; OCSF final
+  methods and EnhancedServer overrides are marked {leaf}).
+  CrisisSyncServer.registerHandlers() registers a RequestHandler lambda for each
+  MessageAction via registerHandler(action, (req, conn) -> ...); each handler reads
+  conn.getInfo("userId") (set with "role" and joinGroup(role.name(), conn) on LOGIN),
+  delegates to domain controls, and maps outcomes/exceptions uniformly:
+  SecurityException -> error (ERROR), IllegalArgumentException -> badRequest (BAD_REQUEST),
+  IllegalStateException -> conflict (CONFLICT), null report -> notFound (NOT_FOUND).
+  MessageEnvelope is an ocsfplus infrastructure envelope (tagged <<entity>> per ECB's
+  3-stereotype convention). All network-transferred entities and DTOs (Resource, Equipment,
+  Personnel, Task, ManagementReport, ReservePackageRequest, ReportRequest) implement
+  Serializable; collections are wrapped via MessageEnvelope.serializableList(...).
 end note
 
 @enduml
