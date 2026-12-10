@@ -128,6 +128,9 @@ public class LoginUI extends JavaFxView {
      * so the JavaFX Application Thread remains responsive.
      */
     public void onConnectClicked() {
+        if (connectButton.isDisabled()) {
+            return;
+        }
         String rawIp = ipField.getText();
         String rawPort = portField.getText();
         String validationError = validateConnectionInputs(rawIp, rawPort);
@@ -141,14 +144,14 @@ public class LoginUI extends JavaFxView {
         this.serverIp = targetIp;
         this.serverPort = targetPort;
 
-        connectButton.setDisable(true);
+        setInputsDisabled(true);
         showStatus("Connecting to " + targetIp + ":" + targetPort + "...", false);
 
         Thread connectThread = new Thread(() -> {
             try {
                 client.connectToServer(targetIp, targetPort);
                 runOnFxThread(() -> {
-                    connectButton.setDisable(false);
+                    setInputsDisabled(false);
                     onConnected.run();
                 });
             } catch (Exception ex) {
@@ -167,7 +170,7 @@ public class LoginUI extends JavaFxView {
      */
     public void displayAuthError(String reason) {
         runOnFxThread(() -> {
-            connectButton.setDisable(false);
+            setInputsDisabled(false);
             showStatus(reason != null && !reason.isBlank() ? reason : "Connection failed.", true);
         });
     }
@@ -175,7 +178,7 @@ public class LoginUI extends JavaFxView {
     @Override
     public void refreshView() {
         runOnFxThread(() -> {
-            connectButton.setDisable(false);
+            setInputsDisabled(false);
             statusLabel.setText("");
             statusLabel.setVisible(false);
             statusLabel.setManaged(false);
@@ -189,7 +192,8 @@ public class LoginUI extends JavaFxView {
     public void showOnStage(Stage stage) {
         Objects.requireNonNull(stage, "stage must not be null");
         stage.setTitle(getStageTitle());
-        stage.setScene(new Scene(root, 480, 340));
+        Scene scene = root.getScene() != null ? root.getScene() : new Scene(root, 480, 340);
+        stage.setScene(scene);
         stage.centerOnScreen();
         stage.show();
     }
@@ -200,6 +204,12 @@ public class LoginUI extends JavaFxView {
 
     public int getServerPort() {
         return serverPort;
+    }
+
+    private void setInputsDisabled(boolean disabled) {
+        connectButton.setDisable(disabled);
+        ipField.setDisable(disabled);
+        portField.setDisable(disabled);
     }
 
     private void showStatus(String message, boolean isError) {

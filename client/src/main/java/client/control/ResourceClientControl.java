@@ -12,6 +12,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Client control for the equipment screen (Assignment 2 prototype subset).
@@ -32,7 +34,9 @@ import java.util.concurrent.CompletionException;
  *       sends a unicast {@code BROADCAST_UPDATE} push with the latest rows to the losing client right
  *       before the {@code CONFLICT} reply so the table refreshes before the Conflict Alert is shown.</li>
  *   <li>Both {@code CompletableFuture} callbacks and {@code onPush} listeners execute on the OCSF reader
- *       thread, so every {@code InventoryView} UI update passes through {@code javafx.application.Platform.runLater(...)}.</li>
+ *       thread; {@link InventoryView} implementations (such as {@code LogisticsUI}) marshal UI updates
+ *       onto the JavaFX Application Thread via {@code Platform.runLater(...)} so this control stays free
+ *       of JavaFX dependencies.</li>
  * </ul>
  *
  * <p>Owned by Partner 3. Turns {@code Equipment} entities into {@link EquipmentRowViewData}
@@ -40,11 +44,24 @@ import java.util.concurrent.CompletionException;
  */
 public class ResourceClientControl {
 
+    public static final String CONFLICT_ALERT_TITLE = "Conflict";
+    public static final String DISCONNECTED_ALERT_TITLE = "Connection Lost";
+    private static final long DEFAULT_REQUEST_TIMEOUT_MILLIS = 10_000L;
+
     private final CrisisSyncClient client;
-    private InventoryView inventoryView;
+    private final long requestTimeoutMillis;
+    private volatile InventoryView inventoryView;
 
     public ResourceClientControl(CrisisSyncClient client) {
+        this(client, DEFAULT_REQUEST_TIMEOUT_MILLIS);
+    }
+
+    ResourceClientControl(CrisisSyncClient client, long requestTimeoutMillis) {
         this.client = Objects.requireNonNull(client, "client must not be null");
+        if (requestTimeoutMillis <= 0) {
+            throw new IllegalArgumentException("requestTimeoutMillis must be positive");
+        }
+        this.requestTimeoutMillis = requestTimeoutMillis;
         this.client.onPush(MessageAction.BROADCAST_UPDATE, this::handleResourcePushUpdate);
     }
 
@@ -60,6 +77,7 @@ public class ResourceClientControl {
      */
     public void fetchAllEquipment() {
         client.sendRequest(MessageAction.GET_EQUIPMENT, null)
+                .orTimeout(requestTimeoutMillis, TimeUnit.MILLISECONDS)
                 .whenComplete(this::handleGetEquipmentCompletion);
     }
 
@@ -70,21 +88,41 @@ public class ResourceClientControl {
         Objects.requireNonNull(status, "status must not be null");
         Equipment updatePayload = Equipment.forUpdateRequest(equipmentId, status, stationId, expectedVersion);
         client.sendRequest(MessageAction.UPDATE_EQUIPMENT, updatePayload)
+                .orTimeout(requestTimeoutMillis, TimeUnit.MILLISECONDS)
                 .whenComplete(this::handleUpdateEquipmentCompletion);
     }
 
     /**
      * Handles {@code BROADCAST_UPDATE} server pushes registered via {@code client.onPush(...)} on the OCSF reader thread.
+     * Swallows runtime exceptions so a UI error can never terminate the OCSF client reader thread.
      */
     public void handleResourcePushUpdate(MessageEnvelope message) {
+        try {
+            InventoryView view = this.inventoryView;
+            if (message == null || view == null) {
+                return;
+            }
+            List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
+            if (rows != null) {
+                view.displayEquipmentTable(rows);
+            }
+        } catch (RuntimeException ex) {
+            System.err.println("[CLIENT] Failed to handle BROADCAST_UPDATE push: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * Notifies the active {@link InventoryView} that the server connection was lost.
+     * Intended to be invoked by Partner 4's {@code client.setOnDisconnected(...)} callback in
+     * {@code ClientLauncher}/{@code CrisisSyncClient} so this control never overwrites it.
+     */
+    public void handleServerDisconnected(String reason) {
         InventoryView view = this.inventoryView;
-        if (message == null || view == null) {
+        if (view == null) {
             return;
         }
-        List<EquipmentRowViewData> rows = toRowViewData(message.getPayload());
-        if (rows != null) {
-            view.displayEquipmentTable(rows);
-        }
+        String details = (reason != null && !reason.isBlank()) ? reason.trim() : "Server connection closed.";
+        view.showAlert(DISCONNECTED_ALERT_TITLE, "Lost connection to server: " + details, true);
     }
 
     private void handleGetEquipmentCompletion(MessageEnvelope response, Throwable throwable) {
@@ -149,7 +187,7 @@ public class ResourceClientControl {
             // Note: MessageEnvelope.conflict carries payload == null; the server sends a unicast
             // BROADCAST_UPDATE push with the latest rows right before this reply.
             view.showAlert(
-                    "Conflict",
+                    CONFLICT_ALERT_TITLE,
                     resolveErrorMessage(
                             response,
                             "Update conflict: another station modified this equipment first. The table has been updated with the latest state."),
@@ -199,6 +237,9 @@ public class ResourceClientControl {
     }
 
     private static String describeThrowable(Throwable throwable) {
+        if (throwable instanceof TimeoutException) {
+            return "Request timed out waiting for server response.";
+        }
         String msg = throwable.getMessage();
         return (msg != null && !msg.isBlank()) ? msg : throwable.getClass().getSimpleName();
     }

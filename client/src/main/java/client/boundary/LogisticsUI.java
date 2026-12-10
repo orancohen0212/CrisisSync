@@ -55,6 +55,8 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
     private final ResourceClientControl resourceClientControl;
     private int selectedEquipmentId = -1;
     private EquipmentRowViewData selectedRow;
+    private boolean refreshingTable = false;
+    private boolean updateInFlight = false;
 
     private final BorderPane root;
     private final ObservableList<EquipmentRowViewData> equipmentRows = FXCollections.observableArrayList();
@@ -133,7 +135,11 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
         BorderPane.setMargin(equipmentTable, new Insets(12, 18, 12, 18));
 
         this.equipmentTable.getSelectionModel().selectedItemProperty().addListener(
-                (obs, previous, current) -> onRowSelected(current));
+                (obs, previous, current) -> {
+                    if (!refreshingTable) {
+                        updateSelectedRow(current, true);
+                    }
+                });
     }
 
     /**
@@ -161,24 +167,30 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
     public void displayEquipmentTable(List<EquipmentRowViewData> rows) {
         runOnFxThread(() -> {
             int previouslySelectedId = selectedEquipmentId;
-            equipmentRows.setAll(rows != null ? rows : List.of());
-            liveSyncLabel.setText("Live Sync Active • Last updated " + LocalTime.now().format(SYNC_TIME_FORMAT));
+            refreshingTable = true;
+            try {
+                equipmentRows.setAll(rows != null ? rows : List.of());
+                liveSyncLabel.setText("Live Sync Active • Last updated " + LocalTime.now().format(SYNC_TIME_FORMAT));
+                liveSyncLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #0f766e; -fx-font-weight: bold;");
 
-            if (previouslySelectedId > 0) {
-                EquipmentRowViewData matchingRow = null;
-                for (EquipmentRowViewData row : equipmentRows) {
-                    if (row.getEquipmentId() == previouslySelectedId) {
-                        matchingRow = row;
-                        break;
+                if (previouslySelectedId > 0) {
+                    EquipmentRowViewData matchingRow = null;
+                    for (EquipmentRowViewData row : equipmentRows) {
+                        if (row.getEquipmentId() == previouslySelectedId) {
+                            matchingRow = row;
+                            break;
+                        }
+                    }
+                    if (matchingRow != null) {
+                        equipmentTable.getSelectionModel().select(matchingRow);
+                        updateSelectedRow(matchingRow, false);
+                    } else {
+                        equipmentTable.getSelectionModel().clearSelection();
+                        updateSelectedRow(null, true);
                     }
                 }
-                if (matchingRow != null) {
-                    equipmentTable.getSelectionModel().select(matchingRow);
-                    onRowSelected(matchingRow);
-                } else {
-                    equipmentTable.getSelectionModel().clearSelection();
-                    onRowSelected(null);
-                }
+            } finally {
+                refreshingTable = false;
             }
         });
     }
@@ -198,18 +210,25 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
     @Override
     public void showAlert(String title, String message, boolean isError) {
         runOnFxThread(() -> {
+            updateInFlight = false;
+            updateButton.setDisable(selectedRow == null);
+
             String text = message != null ? message : "";
             if (!isError) {
                 showInlineFeedback(text, false);
                 return;
             }
-            if ("Conflict".equalsIgnoreCase(title)) {
+            if (ResourceClientControl.DISCONNECTED_ALERT_TITLE.equalsIgnoreCase(title)) {
+                liveSyncLabel.setText("Disconnected from server");
+                liveSyncLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #b91c1c; -fx-font-weight: bold;");
+            }
+            if (ResourceClientControl.CONFLICT_ALERT_TITLE.equalsIgnoreCase(title)) {
                 showInlineFeedback("Conflict: " + text, true);
                 Alert alert = new Alert(Alert.AlertType.WARNING);
-                alert.setTitle("Conflict");
+                alert.setTitle(ResourceClientControl.CONFLICT_ALERT_TITLE);
                 alert.setHeaderText("Race Condition Conflict");
                 alert.setContentText(text);
-                alert.showAndWait();
+                alert.show();
                 return;
             }
             showInlineFeedback(text, true);
@@ -229,7 +248,8 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
     public void showOnStage(Stage stage) {
         Objects.requireNonNull(stage, "stage must not be null");
         stage.setTitle(getStageTitle());
-        stage.setScene(new Scene(root, 920, 560));
+        Scene scene = root.getScene() != null ? root.getScene() : new Scene(root, 920, 560);
+        stage.setScene(scene);
         stage.centerOnScreen();
         stage.show();
     }
@@ -289,7 +309,7 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
         return table;
     }
 
-    private void onRowSelected(EquipmentRowViewData row) {
+    private void updateSelectedRow(EquipmentRowViewData row, boolean syncFormInputs) {
         if (row == null) {
             this.selectedRow = null;
             this.selectedEquipmentId = -1;
@@ -301,12 +321,17 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
         this.selectedEquipmentId = row.getEquipmentId();
         this.selectedItemLabel.setText(
                 "Selected: #" + row.getEquipmentId() + " (" + row.getEquipmentType() + ", v" + row.getVersion() + ")");
-        this.statusComboBox.setValue(row.getStatus());
-        this.stationIdField.setText(String.valueOf(row.getStationId()));
-        this.updateButton.setDisable(false);
+        if (syncFormInputs) {
+            this.statusComboBox.setValue(row.getStatus());
+            this.stationIdField.setText(String.valueOf(row.getStationId()));
+        }
+        this.updateButton.setDisable(updateInFlight);
     }
 
     private void handleUpdateButtonClick() {
+        if (updateInFlight) {
+            return;
+        }
         if (selectedRow == null) {
             showInlineFeedback("Please select an equipment row first.", true);
             return;
@@ -323,6 +348,8 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
         }
 
         int stationId = Integer.parseInt(stationIdField.getText().trim());
+        updateInFlight = true;
+        updateButton.setDisable(true);
         onUpdateEquipmentStatusClicked(
                 selectedRow.getEquipmentId(),
                 selectedStatus,

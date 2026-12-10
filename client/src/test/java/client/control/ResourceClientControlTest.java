@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -234,6 +236,79 @@ class ResourceClientControlTest {
         assertEquals(EquipmentStatus.RESERVED, rowA.getStatus());
         assertEquals(2, rowA.getStationId());
         assertEquals(2, rowA.getVersion());
+    }
+
+    @Test
+    void serverDisconnectShowsConnectionLostAlert() {
+        FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
+        ResourceClientControl control = new ResourceClientControl(fakeClient);
+        RecordingInventoryView view = new RecordingInventoryView();
+        control.setInventoryView(view);
+        fakeClient.setOnDisconnected(control::handleServerDisconnected);
+
+        fakeClient.simulateDisconnect("Server shut down");
+
+        assertEquals(1, view.alerts.size());
+        RecordedAlert alert = view.alerts.get(0);
+        assertEquals(ResourceClientControl.DISCONNECTED_ALERT_TITLE, alert.title());
+        assertTrue(alert.isError());
+    }
+
+    @Test
+    void requestTimeoutShowsConnectionErrorAlert() throws InterruptedException {
+        FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
+        ResourceClientControl control = new ResourceClientControl(fakeClient, 50L);
+        CountDownLatch alertLatch = new CountDownLatch(1);
+        List<RecordedAlert> alerts = new ArrayList<>();
+        control.setInventoryView(new InventoryView() {
+            @Override
+            public void refreshView() {
+            }
+
+            @Override
+            public void showAlert(String title, String message, boolean isError) {
+                alerts.add(new RecordedAlert(title, message, isError));
+                alertLatch.countDown();
+            }
+
+            @Override
+            public void displayEquipmentTable(List<EquipmentRowViewData> rows) {
+            }
+        });
+
+        control.fetchAllEquipment();
+
+        assertTrue(alertLatch.await(2, TimeUnit.SECONDS), "Expected timeout alert within 2 seconds");
+        assertEquals(1, alerts.size());
+        assertEquals("Connection Error", alerts.get(0).title());
+        assertTrue(alerts.get(0).isError());
+        assertTrue(alerts.get(0).message().toLowerCase().contains("timed out"));
+    }
+
+    @Test
+    void runtimeExceptionInPushViewDoesNotPropagateOutOfOnPush() {
+        FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
+        ResourceClientControl control = new ResourceClientControl(fakeClient);
+        control.setInventoryView(new InventoryView() {
+            @Override
+            public void refreshView() {
+            }
+
+            @Override
+            public void showAlert(String title, String message, boolean isError) {
+            }
+
+            @Override
+            public void displayEquipmentTable(List<EquipmentRowViewData> rows) {
+                throw new IllegalStateException("Simulated UI error");
+            }
+        });
+
+        ArrayList<Equipment> pushed = new ArrayList<>();
+        pushed.add(new Equipment(101, EquipmentType.AMBULANCE, EquipmentStatus.RESERVED, 2, 420, LocalDateTime.now(), 2));
+
+        assertDoesNotThrow(() ->
+                fakeClient.simulateServerMessage(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, pushed)));
     }
 
     private record RecordedAlert(String title, String message, boolean isError) {
