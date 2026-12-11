@@ -70,3 +70,14 @@ Open the root `pom.xml` as a project, set the project SDK to Liberica Full JDK 2
 mvn test
 ```
 Tests that need a live MySQL database are skipped when it is not available.
+
+### Submission package
+`G01_Assignment2.zip` holds exactly five files in its root folder, with no sub-folders:
+
+| File | Where it comes from |
+| :--- | :--- |
+| `G01_Assignment2.vpp` | the Visual Paradigm 18.1 model (`G1_Assignment2.vpp` in this repository, renamed to the two-digit group code) |
+| `SPRINT_BACKLOG.md` | repository root |
+| `ARCHITECTURE.md` | repository root |
+| `G01_Prototype_Server.jar` | `server/target/` after `mvn clean package` |
+| `G01_Prototype_Client.jar` | `client/target/` after `mvn clean package` |

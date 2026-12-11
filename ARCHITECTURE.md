@@ -1,7 +1,16 @@
 # CrisisSync — Architecture Documentation
 
 ## 1. Team Details & Responsibility Matrix
-<!-- TODO (Partner 4): Fill in group number, team members, and responsibility table. -->
+**Group:** G01 (Group 1) · **Course:** 61756 Software Engineering Methods · **Assignment 2**
+
+| Partner | Member | Area of responsibility | Main classes / artifacts | Documentation |
+| :--- | :--- | :--- | :--- | :--- |
+| Partner 1 | Lihi Elias | Database & concurrency | `sql/crisissync_proto.sql` (run in MySQL Workbench), `DBConnection`, `JdbcResourceDAO` (implements `ResourceDAO`), `ResourceControl`, optimistic-locking and concurrency tests | Section 4 (database layer and race-condition prevention) |
+| Partner 2 | Yasmin Askarov | OCSF+ server & protocol logic | `CrisisSyncServer` (`extends EnhancedServer`): `GET_EQUIPMENT` / `UPDATE_EQUIPMENT` handlers, winner broadcast, conflict reply, client connect/disconnect reporting; server test doubles and race test; Visual Paradigm model | Section 3 (design patterns) |
+| Partner 3 | Oran Cohen | Client UI & client control | `LoginUI`, `LogisticsUI` (`extends JavaFxView`, implements `InventoryView`), `ResourceClientControl`, `EquipmentRowViewData`, client tests; migration of `common` and the UML to `braude-ocsf-plus` | Section 2 (UML diagrams) |
+| Partner 4 | Amit Asaf | OCSF+ client connection, server monitor UI & packaging | `CrisisSyncClient` (`extends EnhancedClient`), `ClientLauncher`, `ServerMonitorUI` (implements `ServerMonitorView`), `ServerLauncher`, maven-shade packaging of `G01_Prototype_Server.jar` and `G01_Prototype_Client.jar` | Section 1, `SPRINT_BACKLOG.md`, `README.md` (Build & Run) |
+
+Every member also took part in the shared work: the requirements and UML model (Assignment 1 and Part A), the shared `common` package, integration day (10.12), the 4-computer rehearsal, and reviewing each other's code before the defense. Product Owner and Scrum Master roles are listed in `SPRINT_BACKLOG.md`.
 
 ## 2. UML Diagrams
 <!-- TODO (Partner 3): Embed the 6 exported PNG diagrams from Visual Paradigm 18.1. -->
