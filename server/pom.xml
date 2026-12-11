@@ -37,8 +37,10 @@
     <build>
         <finalName>${group.code}_Prototype_Server</finalName>
         <!--
-            When ServerMonitorUI + main launcher are ready, uncomment maven-shade-plugin
-            to package a standalone executable G01_Prototype_Server.jar (BellSoft Liberica Full JDK 25 includes JavaFX).
+            maven-shade-plugin packages one standalone executable jar: target/${group.code}_Prototype_Server.jar
+            It bundles OCSF+ (braude-ocsf-plus), common and MySQL Connector/J.
+            JavaFX is not bundled: it comes from BellSoft Liberica Full JDK 25. Run with: java -jar target/<jar name>
+        -->
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -50,15 +52,20 @@
                             <goal>shade</goal>
                         </goals>
                         <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>server.boundary.ServerLauncher</mainClass>
                                 </transformer>
+                                <!-- merges META-INF/services files (e.g. java.sql.Driver of MySQL Connector/J) -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
                             <filters>
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <excludes>
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/versions/*/module-info.class</exclude>
                                         <exclude>META-INF/*.SF</exclude>
                                         <exclude>META-INF/*.DSA</exclude>
                                         <exclude>META-INF/*.RSA</exclude>
@@ -70,6 +77,5 @@
                 </executions>
             </plugin>
         </plugins>
-        -->
     </build>
 </project>
