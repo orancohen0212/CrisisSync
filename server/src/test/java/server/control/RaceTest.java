@@ -3,7 +3,6 @@ package server.control;
 import common.entity.Equipment;
 import common.enums.EquipmentStatus;
 import common.protocol.MessageAction;
-import common.protocol.ProtocolMessage;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -23,7 +22,7 @@ public class RaceTest {
 
         // 1. connect all 3 stations
         for (TestClient s : stations) {
-            s.openConnection();
+            s.connect();
         }
         Thread.sleep(500); // give the server time to register them
 
@@ -42,8 +41,8 @@ public class RaceTest {
                     startGun.await(); // wait at the starting line
 
                     // send the request to the server as an UPDATE_EQUIPMENT envelope (sender user id 0)
-                    ProtocolMessage msg = ProtocolMessage.request(MessageAction.UPDATE_EQUIPMENT, request, 0);
-                    station.sendToServer(msg);
+                    station.sendRequest(MessageAction.UPDATE_EQUIPMENT, request)
+                            .thenAccept(reply -> station.print("REPLY", reply));
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
@@ -57,7 +56,7 @@ public class RaceTest {
         // 3. wait for all replies, then disconnect
         Thread.sleep(2000);
         for (TestClient s : stations) {
-            s.closeConnection();
+            s.disconnect();
         }
     }
 }
