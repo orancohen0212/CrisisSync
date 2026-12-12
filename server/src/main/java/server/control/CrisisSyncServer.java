@@ -1,0 +1,127 @@
+package server.control;
+
+import common.entity.Equipment;
+import common.protocol.MessageAction;
+import il.ac.braude.ocsfplus.protocol.MessageEnvelope;
+import il.ac.braude.ocsfplus.server.EnhancedServer;
+import ocsf.server.ConnectionToClient;
+
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * OCSF server of CrisisSync. Matches CrisisSyncServer in ClassDiagram.puml.
+ * Routes client requests to ResourceControl, replies to the requester,
+ * broadcasts committed updates and reports every event to ServerMonitorView.
+ */
+public class CrisisSyncServer extends EnhancedServer {
+
+    private final Map<String, ClientConnectionViewData> clientRows = new ConcurrentHashMap<>();
+    private final ResourceControl resourceControl;
+    private final ServerMonitorView monitorView;
+
+    public CrisisSyncServer(int port, ResourceControl resourceControl, ServerMonitorView monitorView) {
+        super(port);
+        this.resourceControl = resourceControl;
+        this.monitorView = monitorView;
+        registerHandlers();
+    }
+
+    @Override
+    protected void onClientConnected(String clientId, ConnectionToClient client) {
+        // Step 1: read the station's IP address and computer name
+        String ip = client.getInetAddress().getHostAddress();
+        String host = client.getInetAddress().getHostName();
+
+        // Step 2: save a CONNECTED row for this station
+        clientRows.put(clientId, new ClientConnectionViewData(clientId, host, ip, true));
+
+        // Step 3: refresh the monitor table and write a log line
+        monitorView.updateConnectedClientsTable(new ArrayList<>(clientRows.values()));
+        monitorView.appendConcurrencyLog(clientId + " connected from " + host + " (" + ip + ")");
+    }
+
+    @Override
+    protected void onClientDisconnected(String clientId, ConnectionToClient client, String reason) {
+        // Step 1: find the row saved on connect (the socket is closed, so no IP can be read now)
+        ClientConnectionViewData row = clientRows.get(clientId);
+        if (row == null) {
+            return;
+        }
+
+        // Step 2: replace it with the same station marked as DISCONNECTED (the station stays in the table)
+        clientRows.put(clientId, new ClientConnectionViewData(clientId, row.getHostName(), row.getIpAddress(), false));
+
+        // Step 3: refresh the monitor table and write a log line that includes the reason
+        monitorView.updateConnectedClientsTable(new ArrayList<>(clientRows.values()));
+        monitorView.appendConcurrencyLog(clientId + " disconnected: " + reason);
+    }
+
+    /** Registers one RequestHandler per MessageAction (Command Dispatcher, replaces the old switch). */
+    private void registerHandlers() {
+
+        // ===== GET_EQUIPMENT: return the full equipment table to the requesting station only =====
+        registerHandler(MessageAction.GET_EQUIPMENT, (request, client) -> {
+            String clientId = getSessionManager().getClientId(client);
+
+            // Step 1: ask ResourceControl for all the equipment (serializable list)
+            ArrayList<Equipment> equipmentList = MessageEnvelope.serializableList(resourceControl.getAllEquipment());
+
+            // Step 2: log line, e.g. "CLIENT-1 GET_EQUIPMENT -> SELECT returned 5 rows"
+            monitorView.appendConcurrencyLog(clientId + " GET_EQUIPMENT -> SELECT returned " + equipmentList.size() + " rows");
+
+            // Step 3: reply to this station
+            return MessageEnvelope.ok(request, equipmentList);
+        });
+
+        // ===== UPDATE_EQUIPMENT: optimistic-locking update, winner broadcast or conflict reply =====
+        registerHandler(MessageAction.UPDATE_EQUIPMENT, (request, client) -> {
+            String clientId = getSessionManager().getClientId(client);
+
+            // Step 1: open the envelope - the payload must be an Equipment
+            if (!(request.getPayload() instanceof Equipment req)) {
+                monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> rejected: bad payload");
+                return MessageEnvelope.badRequest(request, "UPDATE_EQUIPMENT needs an Equipment payload");
+            }
+
+            // Step 2: ask ResourceControl to update (the DATABASE decides who wins, by version)
+            //         actorId = 0: the prototype has no LOGIN yet
+            boolean won = resourceControl.updateEquipmentStatus(
+                    req.getEquipmentId(), req.getStatus(), req.getCurrentStationId(), req.getVersion(), 0);
+
+            // Step 3: read the latest table from the database
+            ArrayList<Equipment> latestTable = MessageEnvelope.serializableList(resourceControl.getAllEquipment());
+
+            if (won) {
+                // Step 4a: WINNER - push the new table to ALL stations
+                broadcastStatusUpdate(MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, latestTable));
+                // Step 4b: log, e.g. "CLIENT-1 UPDATE_EQUIPMENT -> WINNER: updated equipment #101 ..."
+                monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> WINNER: updated equipment #"
+                        + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
+                        + " (version " + req.getVersion() + ")");
+                // Step 4c: success reply to this station, with the latest table
+                return MessageEnvelope.ok(request, latestTable);
+            }
+
+            // Step 5a: LOSER - push the latest table ONLY to this station (conflict replies carry no payload)
+            getSessionManager().sendToClient(client, MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, latestTable));
+            // Step 5b: log, e.g. "CLIENT-2 UPDATE_EQUIPMENT -> CONFLICT: ... (version 1 is outdated)"
+            monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> CONFLICT: could not update equipment #"
+                    + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
+                    + " (version " + req.getVersion() + " is outdated)");
+            // Step 5c: conflict reply to this station
+            return MessageEnvelope.conflict(request, "Equipment #" + req.getEquipmentId() + " was updated by another station");
+        });
+    }
+
+    /** Pushes an update to ALL connected stations (used after a winning UPDATE_EQUIPMENT). */
+    public void broadcastStatusUpdate(MessageEnvelope updateMsg) {
+        getSessionManager().broadcast(updateMsg);
+    }
+
+    /** Pushes a message only to the stations in one role group (e.g. "DISPATCHER"); used from Assignment 3. */
+    public void notifyGroup(String groupName, MessageEnvelope pushMsg) {
+        getSessionManager().sendToGroup(groupName, pushMsg);
+    }
+}
