@@ -1,15 +1,18 @@
 package common.protocol;
 
 /**
- * Action codes routed inside {@link ProtocolMessage} over OCSF.
+ * Action codes carried inside {@link il.ac.braude.ocsfplus.protocol.MessageEnvelope} over OCSF+.
  * Matches MessageAction in ClassDiagram.puml 1-to-1.
  *
- * <p>Assignment 2 Distributed Prototype uses the following 4 actions:
+ * <p>Response outcomes (including conflicts, missing resources, invalid requests, and errors) are
+ * represented via {@link il.ac.braude.ocsfplus.protocol.ResponseStatus}
+ * ({@code OK}, {@code CONFLICT}, {@code NOT_FOUND}, {@code BAD_REQUEST}, {@code ERROR}).
+ *
+ * <p>Assignment 2 Distributed Prototype uses:
  * <ul>
  *   <li>{@link #GET_EQUIPMENT}    - Request/response for loading all rows of Equipment</li>
  *   <li>{@link #UPDATE_EQUIPMENT} - Request/response for optimistic equipment update/reservation</li>
- *   <li>{@link #BROADCAST_UPDATE} - Server push ({@code sendToAllClients}) after a committed DB update</li>
- *   <li>{@link #CONFLICT_ERROR}   - Direct server error reply to a client blocked by a Race Condition</li>
+ *   <li>{@link #BROADCAST_UPDATE} - Server push ({@code ArrayList<Resource>}) after a committed update or unicast refresh on conflict</li>
  * </ul>
  */
 public enum MessageAction {
@@ -17,7 +20,6 @@ public enum MessageAction {
     GET_EQUIPMENT,
     UPDATE_EQUIPMENT,
     BROADCAST_UPDATE,
-    CONFLICT_ERROR,
 
     // --- Full CrisisSync System (Assignment 3) ---
     LOGIN,
@@ -41,5 +43,7 @@ public enum MessageAction {
     REPORT_COMPLETION,
     GET_TASK_DETAILS,
     GENERATE_REPORT,
-    VIEW_REPORT
+    VIEW_REPORT,
+    TASKS_UPDATED,
+    REPORT_READY
 }
