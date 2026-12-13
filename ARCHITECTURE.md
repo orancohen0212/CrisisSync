@@ -19,6 +19,7 @@ The six UML diagrams below model the full CrisisSync system architecture, while 
 - **Database access:** `JdbcResourceDAO` opens per-operation JDBC connections via `server.dao.DBConnection` and uses single-row Optimistic Locking (`version` column), rather than introducing `JdbcBaseDAO` or a multi-statement `JdbcTransactionManager`.
 - **Client connection:** `LoginUI` connects directly to the server via `CrisisSyncClient.connectToServer(ip, port)` (`onConnectClicked()`) without user authentication (`AuthClientControl`).
 - **Entry points:** `ServerLauncher` and `ClientLauncher` bootstrap the JavaFX applications and runnable JARs.
+- **ECB Dependency Inversion convention:** View interfaces (`InventoryView`, `ServerMonitorView`) and view models (`EquipmentRowViewData`, `ClientConnectionViewData`) carry the `<<boundary>>` stereotype in the class diagram because they define the UI boundary contract, but reside in `client.control` / `server.control` to keep package dependencies strictly one-way (`*.boundary` → `*.control`) with no cyclic dependencies.
 
 ### 2.2 Activity Diagram 1 — Resource Package Reservation & Release
 <!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Activity1_ReserveAndRelease). -->
