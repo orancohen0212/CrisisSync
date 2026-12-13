@@ -98,4 +98,5 @@ else ([Task Active])
     :Receive Final Notification: Task Completed & Resources Available on DispatcherUI;
   end fork
   stop
+endif
 @enduml
