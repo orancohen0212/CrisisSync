@@ -6,6 +6,7 @@ import il.ac.braude.ocsfplus.protocol.MessageEnvelope;
 import il.ac.braude.ocsfplus.server.EnhancedServer;
 import ocsf.server.ConnectionToClient;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +21,13 @@ public class CrisisSyncServer extends EnhancedServer {
     private final Map<String, ClientConnectionViewData> clientRows = new ConcurrentHashMap<>();
     private final ResourceControl resourceControl;
     private final ServerMonitorView monitorView;
+
+    /** Upper bound on automatic listener restarts in a row, so a broken server socket cannot loop forever. */
+    private static final int MAX_LISTENER_RESTARTS = 5;
+    /** Set when the OCSF accept loop stops because of an error (not because the server was stopped on purpose). */
+    private volatile boolean listenerFailed = false;
+    /** Restarts since the last successful client connection. */
+    private volatile int listenerRestarts = 0;
 
     public CrisisSyncServer(int port, ResourceControl resourceControl, ServerMonitorView monitorView) {
         super(port);
@@ -40,6 +48,9 @@ public class CrisisSyncServer extends EnhancedServer {
         // Step 3: refresh the monitor table and write a log line
         monitorView.updateConnectedClientsTable(new ArrayList<>(clientRows.values()));
         monitorView.appendConcurrencyLog(clientId + " connected from " + host + " (" + ip + ")");
+
+        // Step 4: a station got through, so the listener is healthy again
+        listenerRestarts = 0;
     }
 
     @Override
@@ -56,6 +67,49 @@ public class CrisisSyncServer extends EnhancedServer {
         // Step 3: refresh the monitor table and write a log line that includes the reason
         monitorView.updateConnectedClientsTable(new ArrayList<>(clientRows.values()));
         monitorView.appendConcurrencyLog(clientId + " disconnected: " + reason);
+    }
+
+    /**
+     * Called by OCSF when the accept loop ends with an IOException, e.g. a station that drops
+     * during the connection handshake. Not called when the server is stopped on purpose.
+     */
+    @Override
+    protected void listeningException(Throwable exception) {
+        // Step 1: remember that the loop stopped because of an error (serverStopped runs right after)
+        listenerFailed = true;
+
+        // Step 2: show the error on the monitor
+        monitorView.appendConcurrencyLog("Listener error: " + exception.getClass().getSimpleName()
+                + (exception.getMessage() != null ? " - " + exception.getMessage() : ""));
+    }
+
+    /**
+     * Called by OCSF every time the accept loop ends. After an error, starts listening again on the
+     * same port so new stations can still connect; after a normal stop (close), does nothing.
+     */
+    @Override
+    protected void serverStopped() {
+        // Step 1: a normal stop (window closed / close()) - nothing to do
+        if (!listenerFailed) {
+            return;
+        }
+        listenerFailed = false;
+
+        // Step 2: too many failures in a row - stop trying and say so on the monitor
+        if (listenerRestarts >= MAX_LISTENER_RESTARTS) {
+            monitorView.appendConcurrencyLog("Listener stopped after " + MAX_LISTENER_RESTARTS
+                    + " failed restarts - restart the server");
+            return;
+        }
+        listenerRestarts++;
+
+        // Step 3: start a new accept loop on the same port
+        try {
+            listen();
+            monitorView.appendConcurrencyLog("Listener restarted on port " + getPort());
+        } catch (IOException ex) {
+            monitorView.appendConcurrencyLog("Listener could not be restarted: " + ex.getMessage());
+        }
     }
 
     /** Registers one RequestHandler per MessageAction (Command Dispatcher, replaces the old switch). */
