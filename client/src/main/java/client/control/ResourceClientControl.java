@@ -89,7 +89,8 @@ public class ResourceClientControl {
         Equipment updatePayload = Equipment.forUpdateRequest(equipmentId, status, stationId, expectedVersion);
         client.sendRequest(MessageAction.UPDATE_EQUIPMENT, updatePayload)
                 .orTimeout(requestTimeoutMillis, TimeUnit.MILLISECONDS)
-                .whenComplete(this::handleUpdateEquipmentCompletion);
+                .whenComplete((response, throwable) ->
+                        handleUpdateEquipmentCompletion(updatePayload, response, throwable));
     }
 
     /**
@@ -155,7 +156,10 @@ public class ResourceClientControl {
         }
     }
 
-    private void handleUpdateEquipmentCompletion(MessageEnvelope response, Throwable throwable) {
+    private void handleUpdateEquipmentCompletion(
+            Equipment requestedUpdate,
+            MessageEnvelope response,
+            Throwable throwable) {
         InventoryView view = this.inventoryView;
         if (view == null) {
             return;
@@ -179,7 +183,7 @@ public class ResourceClientControl {
             if (rows != null) {
                 view.displayEquipmentTable(rows);
             }
-            view.showAlert("Success", buildSuccessMessage(response.getPayload()), false);
+            view.showAlert("Success", buildSuccessMessage(requestedUpdate, response.getPayload()), false);
             return;
         }
 
@@ -214,14 +218,35 @@ public class ResourceClientControl {
         return Collections.unmodifiableList(rows);
     }
 
-    private static String buildSuccessMessage(Serializable payload) {
-        if (payload instanceof Equipment eq) {
-            return "Equipment #" + eq.getEquipmentId()
-                    + " updated to " + eq.getStatus()
-                    + " (Station " + eq.getCurrentStationId()
-                    + ", v" + eq.getVersion() + ").";
+    private static String buildSuccessMessage(Equipment requestedUpdate, Serializable payload) {
+        Equipment updated = extractUpdatedEquipment(requestedUpdate, payload);
+        if (updated != null) {
+            return "Equipment #" + updated.getEquipmentId()
+                    + " updated to " + updated.getStatus()
+                    + " (Station " + updated.getCurrentStationId()
+                    + ", v" + updated.getVersion() + ").";
+        }
+        if (requestedUpdate != null) {
+            return "Equipment #" + requestedUpdate.getEquipmentId()
+                    + " updated to " + requestedUpdate.getStatus()
+                    + " (Station " + requestedUpdate.getCurrentStationId()
+                    + ", v" + (requestedUpdate.getVersion() + 1) + ").";
         }
         return "Equipment updated successfully.";
+    }
+
+    private static Equipment extractUpdatedEquipment(Equipment requestedUpdate, Serializable payload) {
+        if (payload instanceof Equipment eq) {
+            return eq;
+        }
+        if (payload instanceof List<?> rawList && requestedUpdate != null) {
+            for (Object item : rawList) {
+                if (item instanceof Equipment eq && eq.getEquipmentId() == requestedUpdate.getEquipmentId()) {
+                    return eq;
+                }
+            }
+        }
+        return null;
     }
 
     private static String resolveErrorMessage(MessageEnvelope message, String fallback) {

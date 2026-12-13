@@ -32,7 +32,10 @@ import javafx.stage.Stage;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -163,13 +166,42 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
         }
     }
 
+    /**
+     * Merges incoming table rows with currently displayed rows while preventing stale
+     * out-of-order snapshots from rolling back any equipment row to a lower {@code version}.
+     */
+    public static List<EquipmentRowViewData> mergeMonotonicRows(
+            List<EquipmentRowViewData> currentRows,
+            List<EquipmentRowViewData> incomingRows) {
+        if (incomingRows == null || incomingRows.isEmpty()) {
+            return List.of();
+        }
+        if (currentRows == null || currentRows.isEmpty()) {
+            return new ArrayList<>(incomingRows);
+        }
+        Map<Integer, EquipmentRowViewData> existingById = new HashMap<>(currentRows.size());
+        for (EquipmentRowViewData row : currentRows) {
+            existingById.put(row.getEquipmentId(), row);
+        }
+        List<EquipmentRowViewData> merged = new ArrayList<>(incomingRows.size());
+        for (EquipmentRowViewData incoming : incomingRows) {
+            EquipmentRowViewData existing = existingById.get(incoming.getEquipmentId());
+            if (existing != null && incoming.getVersion() < existing.getVersion()) {
+                merged.add(existing);
+            } else {
+                merged.add(incoming);
+            }
+        }
+        return merged;
+    }
+
     @Override
     public void displayEquipmentTable(List<EquipmentRowViewData> rows) {
         runOnFxThread(() -> {
             int previouslySelectedId = selectedEquipmentId;
             refreshingTable = true;
             try {
-                equipmentRows.setAll(rows != null ? rows : List.of());
+                equipmentRows.setAll(mergeMonotonicRows(equipmentRows, rows));
                 liveSyncLabel.setText("Live Sync Active • Last updated " + LocalTime.now().format(SYNC_TIME_FORMAT));
                 liveSyncLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #0f766e; -fx-font-weight: bold;");
 

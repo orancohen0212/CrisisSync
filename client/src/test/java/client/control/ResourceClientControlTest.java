@@ -108,6 +108,34 @@ class ResourceClientControlTest {
     }
 
     @Test
+    void updateSuccessWithEquipmentListPayloadShowsDetailedSuccessAlert() {
+        FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
+        ResourceClientControl control = new ResourceClientControl(fakeClient);
+        RecordingInventoryView view = new RecordingInventoryView();
+        control.setInventoryView(view);
+
+        control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 3, 1);
+        MessageEnvelope sent = fakeClient.getLastSentMessage();
+
+        ArrayList<Equipment> latestTable = new ArrayList<>();
+        latestTable.add(new Equipment(
+                101, EquipmentType.AMBULANCE, EquipmentStatus.RESERVED, 3, 420, LocalDateTime.now(), 2));
+        latestTable.add(new Equipment(
+                102, EquipmentType.FIRE_TRUCK, EquipmentStatus.AVAILABLE, 1, 890, LocalDateTime.now(), 1));
+        fakeClient.simulateServerMessage(MessageEnvelope.ok(sent, latestTable));
+
+        assertEquals(1, view.tableSnapshots.size());
+        assertEquals(2, view.lastRows().size());
+        assertEquals(1, view.alerts.size());
+        RecordedAlert alert = view.alerts.get(0);
+        assertEquals("Success", alert.title());
+        assertFalse(alert.isError());
+        assertTrue(alert.message().contains("#101"));
+        assertTrue(alert.message().contains("Station 3"));
+        assertTrue(alert.message().contains("v2"));
+    }
+
+    @Test
     void broadcastUpdatePushAutomaticallyUpdatesTableViaOnPush() {
         FakeCrisisSyncClient fakeClient = new FakeCrisisSyncClient();
         ResourceClientControl control = new ResourceClientControl(fakeClient);
