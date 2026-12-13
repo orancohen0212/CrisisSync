@@ -16,7 +16,39 @@ Every member also took part in the shared work: the requirements and UML model (
 <!-- TODO (Partner 3): Embed the 6 exported PNG diagrams from Visual Paradigm 18.1. -->
 
 ## 3. Design Patterns
-<!-- TODO (Partner 2): Document Strategy and Simple Factory patterns. -->
+The ECB class diagram (section 5 of `uml/ClassDiagram.puml`) uses two patterns. Each serves a flexibility requirement from the CrisisSync story, and each is marked with a visible note in the diagram. Both belong to the full system and are implemented in Assignment 3. The Assignment 2 prototype covers only equipment status updates, so it does not use them yet.
+
+### 3.1 Strategy: `AllocationStrategy` (main pattern)
+
+**Requirement served.** The dispatcher can ask the system to allocate a task's resource package automatically (`ReservationControl.autoAllocatePackage(taskId, criteria, dispatcherId)`). There is more than one sensible criterion, and new criteria are expected later. Adding a criterion must not require changes to `ReservationControl`.
+
+**Structure.**
+
+| Role | Class | Responsibility |
+| :--- | :--- | :--- |
+| Strategy (abstract) | `AllocationStrategy` | Declares `selectBestResources(requiredPackage, availableResources, eventLocation) : List<Resource>` |
+| Concrete strategy | `NearestLocationStrategy` | Picks the available resources closest to the event location (fastest arrival) |
+| Concrete strategy | `BalancedUtilizationStrategy` | Picks the available resources with the lowest usage, spreading wear across the fleet |
+| Context | `ReservationControl` | Holds an `AllocationStrategy` (`ReservationControl o-- AllocationStrategy : uses strategy`) and calls it without knowing the concrete class |
+
+**How it works.** `autoAllocatePackage` selects the strategy that matches `criteria` and calls `selectBestResources(...)`. Then it reserves the returned resources in the same atomic transaction as a manual reservation (all-or-nothing, FR1.3). The selection algorithm changes, but the reservation and concurrency logic stays in one place.
+
+**Benefit (Open-Closed Principle).** A new criterion, for example "least recently used", is one new subclass of `AllocationStrategy`. `ReservationControl`, the DAOs and the client do not change.
+
+### 3.2 Simple Factory: `ReportGeneratorFactory` (supporting pattern)
+
+**Requirement served.** The System Administrator generates management reports (the SLA report of FR2.1–FR2.3, and the resource-utilization report). `ReportControl` should not depend on how each report is built, and future report types should need minimal changes.
+
+**Structure.**
+
+| Role | Class | Responsibility |
+| :--- | :--- | :--- |
+| Product (abstract) | `ReportGenerator` | Declares `buildReport(targetMonth) : ManagementReport` |
+| Concrete products | `SlaReportGenerator`, `UtilizationReportGenerator` | Build one report type each, from the DAO they receive in their constructor (`EventTaskDAO`, `ResourceDAO`) |
+| Factory | `ReportGeneratorFactory` | `createGenerator(type : ReportType) : ReportGenerator` returns the right generator with its DAO already injected |
+| Client | `ReportControl` | Asks the factory for a generator and calls `buildReport(targetMonth)` |
+
+**Benefit.** `ReportControl` depends only on the abstract `ReportGenerator`, and `buildReport(targetMonth)` has the same signature for every report. A new report type is one new generator class, one `ReportType` value and one line in the factory.
 
 ## 4. Database Layer & Race Condition Prevention (Optimistic Locking)
 

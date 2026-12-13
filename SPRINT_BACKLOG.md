@@ -2,12 +2,12 @@
 
 **Group:** G01 (Group 1) · **Course:** 61756 Software Engineering Methods · **Assignment 2**
 
-| Member | ID | College e-mail |
-| :--- | :--- | :--- |
-| Lihi Elias | TODO | TODO |
-| Yasmin Askarov | TODO | TODO |
-| Oran Cohen | TODO | TODO |
-| Amit Asaf | TODO | TODO |
+| Member | College e-mail |
+| :--- | :--- |
+| Lihi Elias | Lihi.Elias@e.braude.ac.il |
+| Yasmin Askarov | Yasmin.Askarov@e.braude.ac.il |
+| Oran Cohen | Oran.Cohen@e.braude.ac.il |
+| Amit Asaf | Amit.Asaf@e.braude.ac.il |
 
 ## 1. Roles & Responsibilities
 
