@@ -144,6 +144,7 @@ loop for each month the System Administrator selects (switching between past mon
       RC -> ADAO ++ : insertAuditEntry(adminId, "VIEW_REPORT", reportId, details)
       return
       RC --> SRV : report
+      deactivate RC
       SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, report))
       CONN ->> CL : handleMessageFromServer(response)
       deactivate CONN
@@ -156,6 +157,7 @@ loop for each month the System Administrator selects (switching between past mon
       deactivate CL
     else report == null (no report generated yet for this month)
       RC --> SRV : null
+      deactivate RC
       SRV -> CONN ++ : sendToClient(MessageEnvelope.notFound(request, reason))
       CONN ->> CL : handleMessageFromServer(response)
       deactivate CONN
@@ -171,6 +173,7 @@ loop for each month the System Administrator selects (switching between past mon
     RC -> ADAO ++ : insertAuditEntry(adminId, "UNAUTHORIZED_REPORT_ACCESS", 0, details)
     return
     RC --> SRV : <<throws SecurityException>>
+    deactivate RC
     SRV -> CONN ++ : sendToClient(MessageEnvelope.error(request, reason))
     CONN ->> CL : handleMessageFromServer(response)
     deactivate CONN
@@ -181,7 +184,6 @@ loop for each month the System Administrator selects (switching between past mon
     deactivate RCC
     deactivate CL
   end
-  deactivate RC
   deactivate SRV
 end
 @enduml

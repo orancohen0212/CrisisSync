@@ -37,7 +37,7 @@ alt (a) Successful reservation + live update to all connected clients
   CL -> REQ : <<create>>\nMessageEnvelope.request(RESERVE_PACKAGE, ReservePackageRequest(taskId, resourceIds))
   CL -> CL : sendToServer(request)
   CL ->> SRV ++ : handleMessageFromClient(request, client)
-  note right of SRV : EnhancedServer dispatches request to the registered RequestHandler.\nOn LOGIN, server sets conn.setInfo("userId", id), conn.setInfo("role", role)\nand calls getSessionManager().joinGroup(role.name(), conn).\nEvery handler reads dispatcherId/commanderId from conn.getInfo("userId").
+  note right of SRV : EnhancedServer dispatches request to the registered RequestHandler.\nOn LOGIN, server sets conn.setInfo("userId", id), conn.setInfo("role", role)\nand calls getSessionManager().joinGroup(role.name(), conn).\nEvery handler reads dispatcherId/commanderId from conn.getInfo("userId").\nA signed-out connection has no "userId": the request still reaches the\ncontroller, verifyUserRole finds no signed-in user and returns false (TEST-07).
   deactivate CL
   deactivate DC
   deactivate DUI
@@ -45,7 +45,7 @@ alt (a) Successful reservation + live update to all connected clients
   SRV -> RES ++ : reservePackageManual(taskId, resourceIds, dispatcherId)
   RES -> AUTH ++ : verifyUserRole(dispatcherId, UserRole.DISPATCHER)
   return isAuthorized
-  break isAuthorized = false
+  break isAuthorized = false (signed-out user or not a Dispatcher)
     RES -> ADAO : insertAuditEntry(dispatcherId, "UNAUTHORIZED_RESERVATION", taskId, details)
     note right of RES : Throws SecurityException -> CrisisSyncServer handler maps to\nMessageEnvelope.error(request, reason) (ResponseStatus.ERROR);\nCompletableFuture resolves on client -> DispatcherUI shows error
   end
@@ -111,7 +111,7 @@ alt (a) Successful reservation + live update to all connected clients
   deactivate DC
   deactivate CL
 
-  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, result))
+  SRV -> CONN ++ : sendToClient(MessageEnvelope.ok(request, true))
   CONN ->> CL : handleMessageFromServer(response)
   deactivate CONN
   deactivate SRV
@@ -313,7 +313,7 @@ else (d) Task completion report and resource release
   FUI -> DC ++ : submitTaskCompletion(taskId)
   DC -> CL ++ : sendRequest(REPORT_COMPLETION, taskId)
   CL ->> SRV ++ : handleMessageFromClient(request, client)
-  note right of SRV : commanderId is read from conn.getInfo("userId") (set on LOGIN)
+  note right of SRV : commanderId is read from conn.getInfo("userId") (set on LOGIN).\nA signed-out connection has no "userId", so verifyAssignedCommander\nreturns false (TEST-07).
   deactivate CL
   deactivate DC
   deactivate FUI
@@ -323,7 +323,7 @@ else (d) Task completion report and resource release
   AUTH -> ETDAO ++ : findTaskCommander(taskId)
   return commander
   return isAssigned
-  break isAssigned = false
+  break isAssigned = false (signed-out user or not the assigned Field Commander)
     TLC -> ADAO : insertAuditEntry(commanderId, "UNAUTHORIZED_COMPLETION", taskId, details)
     note right of TLC : Throws SecurityException -> CrisisSyncServer handler maps to\nMessageEnvelope.error(request, reason) (ResponseStatus.ERROR) to the Field Commander
   end
@@ -341,7 +341,7 @@ else (d) Task completion report and resource release
   TLC -> ETDAO ++ : updateTaskStatus(taskId, TaskStatus.COMPLETED)
   return true
   TLC -> TLC ++ : promoteUnblockedDependentTasks(completedTaskId)
-  TLC -> ETDAO ++ : findDependentTasks(taskId)
+  TLC -> ETDAO ++ : findDependentTasks(completedTaskId)
   note right of ETDAO : Ordered by ascending taskId - the same lock\norder as the cancellation in (c)
   return dependentTasks
   loop for each dependentTaskId

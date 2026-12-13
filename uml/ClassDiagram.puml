@@ -204,7 +204,7 @@ interface TransactionManager <<boundary>> {
 }
 
 class JdbcTransactionManager <<boundary>> {
-  - connection : Connection
+  - activeConnection : ThreadLocal<Connection>
   + getActiveConnection() : Connection
 }
 
@@ -506,6 +506,8 @@ class CrisisSyncServer <<control>> {
   + notifyGroup(groupName : String, pushMsg : MessageEnvelope) : void
   # onClientConnected(clientId : String, client : ConnectionToClient) : void
   # onClientDisconnected(clientId : String, client : ConnectionToClient, reason : String) : void
+  # listeningException(exception : Throwable) : void
+  # serverStopped() : void
 }
 
 class AuthControl <<control>> {
@@ -950,8 +952,9 @@ note bottom of JdbcBaseDAO
   implementations, so they can be replaced by in-memory
   fakes in unit tests. Implementing an interface is drawn
   with the single allowed arrow (--|>). JdbcTransactionManager
-  holds the one JDBC connection that every Jdbc* DAO uses
-  inside the current transaction.
+  keeps one JDBC connection per thread (ThreadLocal): every
+  Jdbc* DAO in that thread's transaction uses it, and it is
+  removed on commit or rollback.
 end note
 
 note bottom of DispatchView
