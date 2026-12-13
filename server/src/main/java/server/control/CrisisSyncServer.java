@@ -141,8 +141,15 @@ public class CrisisSyncServer extends EnhancedServer {
 
             // Step 2: ask ResourceControl to update (the DATABASE decides who wins, by version)
             //         actorId = 0: the prototype has no LOGIN yet
-            boolean won = resourceControl.updateEquipmentStatus(
-                    req.getEquipmentId(), req.getStatus(), req.getCurrentStationId(), req.getVersion(), 0);
+            boolean won;
+            try {
+                won = resourceControl.updateEquipmentStatus(
+                        req.getEquipmentId(), req.getStatus(), req.getCurrentStationId(), req.getVersion(), 0);
+            } catch (IllegalArgumentException ex) {
+                // invalid input (e.g. station id 0) -> BAD_REQUEST, as mapped in ClassDiagram.puml
+                monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> rejected: " + ex.getMessage());
+                return MessageEnvelope.badRequest(request, ex.getMessage());
+            }
 
             // Step 3: read the latest table from the database
             ArrayList<Equipment> latestTable = MessageEnvelope.serializableList(resourceControl.getAllEquipment());
@@ -153,18 +160,37 @@ public class CrisisSyncServer extends EnhancedServer {
                 // Step 4b: log, e.g. "CLIENT-1 UPDATE_EQUIPMENT -> WINNER: updated equipment #101 ..."
                 monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> WINNER: updated equipment #"
                         + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
-                        + " (version " + req.getVersion() + ")");
+                        + " (version " + req.getVersion() + " -> " + (req.getVersion() + 1) + ")");
                 // Step 4c: success reply to this station, with the latest table
                 return MessageEnvelope.ok(request, latestTable);
             }
 
-            // Step 5a: LOSER - push the latest table ONLY to this station (conflict replies carry no payload)
+            // Step 5: the update failed - find the row in the latest table to see why
+            Equipment current = null;
+            for (Equipment row : latestTable) {
+                if (row.getEquipmentId() == req.getEquipmentId()) {
+                    current = row;
+                }
+            }
+
+            // Step 5a: NOT a race - the row is missing, or nobody changed it (same version),
+            //          so the DB rule rejected it (only Available equipment can be Reserved)
+            if (current == null || current.getVersion() == req.getVersion()) {
+                String reason = (current == null)
+                        ? "Equipment #" + req.getEquipmentId() + " does not exist"
+                        : "Equipment #" + req.getEquipmentId() + " is " + current.getStatus()
+                        + " - only Available equipment can be reserved";
+                monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> rejected: " + reason);
+                return MessageEnvelope.badRequest(request, reason);
+            }
+
+            // Step 5b: LOSER - push the latest table ONLY to this station (conflict replies carry no payload)
             getSessionManager().sendToClient(client, MessageEnvelope.push(MessageAction.BROADCAST_UPDATE, latestTable));
-            // Step 5b: log, e.g. "CLIENT-2 UPDATE_EQUIPMENT -> CONFLICT: ... (version 1 is outdated)"
+            // Step 5c: log, e.g. "CLIENT-2 UPDATE_EQUIPMENT -> CONFLICT: ... (version 1 is outdated)"
             monitorView.appendConcurrencyLog(clientId + " UPDATE_EQUIPMENT -> CONFLICT: could not update equipment #"
                     + req.getEquipmentId() + " to status " + req.getStatus() + " @ station " + req.getCurrentStationId()
                     + " (version " + req.getVersion() + " is outdated)");
-            // Step 5c: conflict reply to this station
+            // Step 5d: conflict reply to this station
             return MessageEnvelope.conflict(request, "Equipment #" + req.getEquipmentId() + " was updated by another station");
         });
     }
