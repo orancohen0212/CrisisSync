@@ -61,7 +61,7 @@ public class CrisisSyncServer extends EnhancedServer {
     /** Registers one RequestHandler per MessageAction (Command Dispatcher, replaces the old switch). */
     private void registerHandlers() {
 
-        // ===== GET_EQUIPMENT: return the full equipment table to the requesting station only =====
+        // ===== GET_EQUIPMENT(Read action): return the full equipment table to the requesting station only =====
         registerHandler(MessageAction.GET_EQUIPMENT, (request, client) -> {
             String clientId = getSessionManager().getClientId(client);
 
@@ -75,7 +75,7 @@ public class CrisisSyncServer extends EnhancedServer {
             return MessageEnvelope.ok(request, equipmentList);
         });
 
-        // ===== UPDATE_EQUIPMENT: optimistic-locking update, winner broadcast or conflict reply =====
+        // ===== UPDATE_EQUIPMENT(Write action): optimistic-locking update, winner broadcast or conflict reply =====
         registerHandler(MessageAction.UPDATE_EQUIPMENT, (request, client) -> {
             String clientId = getSessionManager().getClientId(client);
 
