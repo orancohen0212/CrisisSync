@@ -4,7 +4,9 @@
 CREATE DATABASE IF NOT EXISTS crisissync_proto;
 USE crisissync_proto;
 
-CREATE TABLE IF NOT EXISTS Equipment (
+DROP TABLE IF EXISTS Equipment;
+
+CREATE TABLE Equipment (
     equipment_id       INT PRIMARY KEY,
     equipment_type     VARCHAR(50) NOT NULL,
     status             VARCHAR(30) NOT NULL,
