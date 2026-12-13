@@ -65,20 +65,23 @@ The Assignment 2 prototype persists equipment state in a MySQL 8.0 database (`cr
 | `last_status_update` | `DATETIME NOT NULL` | Server-side timestamp (`NOW()`) recorded on every status change. |
 | `version` | `INT NOT NULL DEFAULT 1` | Monotonically increasing counter used for Optimistic Locking. |
 
+Initial seed data (`version = 1` for all rows): `#101` (`Ambulance`, Station 1), `#102` (`FireTruck`, Station 1), and `#104` (`DecontaminationTent`, Station 3) start `Available`; `#103` (`Bulldozer`, Station 2) starts `OutOfService`; `#105` (`Generator`, Station 2) starts `Reserved`.
+
 ### 4.2 Server-Side JDBC Connection Management (`server.dao.DBConnection`)
 In accordance with the layered ECB architecture, database credentials and JDBC dependencies (`mysql-connector-j`) exist **exclusively on the server module** (`server.dao`); the client module never connects directly to MySQL.
 
 `DBConnection` encapsulates JDBC connection creation with the following design choices:
 - **Per-Operation Connections (Thread Safety):** Each DAO operation opens a fresh `java.sql.Connection` via `DBConnection.getConnection()` and closes it automatically using `try-with-resources`. Because OCSF+ dispatches concurrent client requests on separate worker threads, opening a dedicated connection per operation prevents thread contention and state corruption on shared JDBC connections.
-- **Externalized Configuration (Security & Portability):** Default settings point to `localhost:3306/crisissync_proto` (`root`), while the JDBC URL, username, and password can be overridden via JVM system properties (`crisissync.db.*`), environment variables (`CRISISSYNC_DB_*`), or explicit constructor injection. This keeps personal credentials out of version control and allows seamless execution across lab machines during the live defense.
+- **Externalized Configuration & Timeouts (Security & Portability):** Default settings point to `localhost:3306/crisissync_proto` (`root`) with bounded JDBC timeouts (`connectTimeout=5000&socketTimeout=10000`), while the JDBC URL, username, and password can be overridden via JVM system properties (`crisissync.db.*`), environment variables (`CRISISSYNC_DB_*`), or explicit constructor injection. This keeps personal credentials out of version control and allows seamless execution across lab machines during the live defense.
+- **Assignment 2 Prototype vs. Full Assignment 3 Model:** In the full UML (`ClassDiagram.puml`), multi-table persistence across 5 DAOs is modeled via `JdbcBaseDAO` and `JdbcTransactionManager` (supporting multi-resource transactional locks in Assignment 3). Because the Assignment 2 prototype operates on a single table (`Equipment`) with single-statement atomic updates, `DBConnection` serves as the lightweight server-side connection factory injected into `JdbcResourceDAO`.
 
 ### 4.3 Data Access & Optimistic Locking (`JdbcResourceDAO` & `ResourceControl`)
-To prevent **Race Conditions** when multiple dispatchers attempt to update or reserve the same equipment unit simultaneously (for example, 3 clients updating Equipment `#101` at the same instant), CrisisSync implements **Optimistic Locking** (Option A) using the `version` column in MySQL:
+To prevent **Race Conditions** when multiple dispatchers attempt to update or reserve the same equipment unit simultaneously (for example, 3 clients updating Equipment `#101` at the same instant), CrisisSync implements **Optimistic Locking** using the `version` column in MySQL:
 
 1. **Read Phase (`JdbcResourceDAO.findAllEquipment`):**  
    Each client receives the full list of `Equipment` rows ordered by `equipment_id`, including the current `version` of each item.
 2. **Atomic Conditional Update (`JdbcResourceDAO.updateEquipmentStatusOptimistic`):**  
-   All queries execute via JDBC `PreparedStatement` (preventing SQL injection) and atomically increment `version = version + 1` while recording `last_status_update = NOW()`:
+   All queries execute via JDBC `PreparedStatement` (preventing SQL injection) and atomically increment `version = version + 1` while recording `last_status_update = NOW()`. Because MySQL InnoDB acquires an atomic **row-level exclusive lock (X-Lock)** on the matching primary-key row during `UPDATE`, concurrent threads are serialized at the row level: the first statement increments `version` (e.g., `1 -> 2`) and commits, causing all competing statements with the stale `version = 1` predicate to match zero rows:
    - **When transitioning to `Reserved`:**
      ```sql
      UPDATE Equipment
@@ -95,8 +98,9 @@ To prevent **Race Conditions** when multiple dispatchers attempt to update or re
      This still prevents concurrent lost updates via `version`, while allowing already `Reserved` or `OutOfService` items (such as `#103` and `#105`) to be released back to `Available`.
 3. **Conflict Detection (`ResourceControl.updateEquipmentStatus`):**  
    `ResourceControl` is called directly by `CrisisSyncServer` and delegates persistence to `ResourceDAO`:
-   - If `executeUpdate()` returns **`1`**, the requesting client won the atomic InnoDB row update → `updateEquipmentStatus(...)` returns `true`, enabling the server to confirm success (`MessageEnvelope.ok(...)` / `ResponseStatus.OK`) and broadcast the fresh state (`BROADCAST_UPDATE`) to all connected clients.
-   - If `executeUpdate()` returns **`0`**, another transaction already modified the row (incrementing `version` or changing `status`) → `updateEquipmentStatus(...)` returns `false`, enabling the server to send a unicast `BROADCAST_UPDATE` push with the latest database snapshot followed by `MessageEnvelope.conflict(...)` (`ResponseStatus.CONFLICT`) to the losing client.
+   - If `executeUpdate()` returns **`1`**, the requesting client won the atomic InnoDB row update → `updateEquipmentStatus(...)` returns `true`, enabling the server to broadcast the fresh database snapshot (`BROADCAST_UPDATE`) to all connected clients and then confirm success (`MessageEnvelope.ok(...)` / `ResponseStatus.OK`) to the winning requester.
+   - If `executeUpdate()` returns **`0`**, another transaction already modified the row (incrementing `version` or changing `status`) → `updateEquipmentStatus(...)` returns `false`, enabling the server to send a unicast `BROADCAST_UPDATE` refresh push (reusing the same push action so the client updates its table via one unified listener) followed by `MessageEnvelope.conflict(...)` (`ResponseStatus.CONFLICT`) to the losing client.
+   - If a database error (`SQLException`) occurs, `ResourceControl` wraps and throws a `RuntimeException` (never returning `false` and never throwing `IllegalStateException`, which is reserved for `CONFLICT` in the UML), allowing `CrisisSyncServer` / `EnhancedServer` to return `ResponseStatus.ERROR`.
 
 ### 4.4 Concurrency Verification (JUnit 5)
 The optimistic locking behavior is verified at two levels:

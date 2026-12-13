@@ -17,7 +17,7 @@ public class DBConnection {
 
     /** Default local MySQL JDBC URL for the Assignment 2 prototype database. */
     public static final String DEFAULT_URL =
-            "jdbc:mysql://localhost:3306/crisissync_proto?serverTimezone=Asia/Jerusalem&useSSL=false&allowPublicKeyRetrieval=true";
+            "jdbc:mysql://localhost:3306/crisissync_proto?serverTimezone=Asia/Jerusalem&useSSL=false&allowPublicKeyRetrieval=true&connectTimeout=5000&socketTimeout=10000";
 
     /** Default MySQL username used when no override is provided. */
     public static final String DEFAULT_USER = "root";
