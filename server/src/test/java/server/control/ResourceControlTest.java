@@ -39,6 +39,7 @@ class ResourceControlTest {
         control = new ResourceControl(fakeDao);
     }
 
+    /** Verifies that {@link ResourceControl#getAllEquipment()} returns all seeded equipment rows. */
     @Test
     void getAllEquipmentReturnsSeededItems() {
         List<Equipment> list = control.getAllEquipment();
@@ -47,6 +48,7 @@ class ResourceControlTest {
         assertEquals(EquipmentStatus.AVAILABLE, list.get(0).getStatus());
     }
 
+    /** Verifies that a valid optimistic update succeeds, updates fields, and increments {@code version}. */
     @Test
     void updateEquipmentStatusSucceedsWithMatchingVersionAndIncrementsVersion() {
         boolean won = control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 2, 1, 10);
@@ -58,6 +60,7 @@ class ResourceControlTest {
         assertEquals(2, updated.getVersion());
     }
 
+    /** Verifies that a second client submitting a stale {@code version} receives a conflict ({@code false}). */
     @Test
     void updateEquipmentStatusRejectsStaleVersionConflict() {
         assertTrue(control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 2, 1, 10));
@@ -65,6 +68,7 @@ class ResourceControlTest {
         assertFalse(control.updateEquipmentStatus(101, EquipmentStatus.RESERVED, 3, 1, 11));
     }
 
+    /** Verifies that {@code Reserved} and {@code OutOfService} items can be released back to {@code Available}. */
     @Test
     void allowsReleasingReservedOrOutOfServiceItemBackToAvailable() {
         // Item 105 is Reserved (v1) -> releasing back to Available must succeed
@@ -78,6 +82,7 @@ class ResourceControlTest {
         assertEquals(2, fakeDao.get(103).getVersion());
     }
 
+    /** Verifies that reserving a non-{@code Available} item is rejected even when {@code version} matches. */
     @Test
     void rejectsReservingItemThatIsNotAvailable() {
         // Item 103 is OutOfService (v1) -> reserving it must be rejected even with correct version
@@ -86,6 +91,10 @@ class ResourceControlTest {
         assertEquals(1, fakeDao.get(103).getVersion());
     }
 
+    /**
+     * Simulates 3 concurrent client threads racing to reserve Equipment #101 with {@code version = 1}
+     * using a {@link CountDownLatch} start gate, asserting exactly 1 winner and 2 conflicts.
+     */
     @Test
     void threeConcurrentThreadsUpdatingItem101ProduceExactlyOneWinnerAndTwoConflicts() throws Exception {
         int clientCount = 3;

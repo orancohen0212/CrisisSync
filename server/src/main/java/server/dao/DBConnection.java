@@ -8,13 +8,18 @@ import java.util.Objects;
 /**
  * Factory for opening JDBC {@link Connection} instances to the MySQL {@code crisissync_proto} database.
  *
- * <p>Each DAO operation opens and closes its own {@link Connection} (via try-with-resources)
- * so concurrent client requests on separate OCSF threads never share a single JDBC connection.
+ * <p>Each DAO operation opens and closes its own {@link Connection} (via {@code try-with-resources})
+ * so concurrent client requests on separate OCSF+ worker threads never share a single JDBC connection.
+ * Credentials are resolved from JVM system properties or environment variables so personal passwords
+ * are never hardcoded in source control.
  */
 public class DBConnection {
 
+    /** Default local MySQL JDBC URL for the Assignment 2 prototype database. */
     public static final String DEFAULT_URL =
             "jdbc:mysql://localhost:3306/crisissync_proto?serverTimezone=Asia/Jerusalem&useSSL=false&allowPublicKeyRetrieval=true";
+
+    /** Default MySQL username used when no override is provided. */
     public static final String DEFAULT_USER = "root";
 
     private final String url;
@@ -57,14 +62,33 @@ public class DBConnection {
         return DriverManager.getConnection(url, username, password);
     }
 
+    /**
+     * Returns the configured JDBC connection URL.
+     *
+     * @return JDBC URL string
+     */
     public String getUrl() {
         return url;
     }
 
+    /**
+     * Returns the configured MySQL username.
+     *
+     * @return MySQL username
+     */
     public String getUsername() {
         return username;
     }
 
+    /**
+     * Resolves a configuration value by checking JVM system properties first,
+     * then environment variables, and finally falling back to {@code defaultValue}.
+     *
+     * @param sysProp      JVM system property key (e.g., {@code crisissync.db.password})
+     * @param envVar       OS environment variable name (e.g., {@code CRISISSYNC_DB_PASSWORD})
+     * @param defaultValue fallback value if neither source is set
+     * @return resolved configuration value
+     */
     private static String resolveSetting(String sysProp, String envVar, String defaultValue) {
         String value = System.getProperty(sysProp);
         if (value != null && !value.isBlank()) {

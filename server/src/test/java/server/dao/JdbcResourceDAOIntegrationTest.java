@@ -48,6 +48,7 @@ class JdbcResourceDAOIntegrationTest {
         }
     }
 
+    /** Verifies that {@link JdbcResourceDAO#findAllEquipment()} loads the 5 seeded rows (101-105) from MySQL. */
     @Test
     void findAllEquipmentLoadsFiveSeededItemsFromMySql() throws SQLException {
         Assumptions.assumeTrue(dbAvailable,
@@ -58,6 +59,10 @@ class JdbcResourceDAOIntegrationTest {
         assertEquals(101, items.get(0).getEquipmentId());
     }
 
+    /**
+     * Launches 3 concurrent threads against live MySQL to reserve Equipment #101 simultaneously,
+     * asserting 1 winner and 2 optimistic-locking conflicts, then restores row #101 to its seed state.
+     */
     @Test
     void threeThreadsUpdatingEquipment101ConcurrentlyInMySqlProduceOneWinnerAndTwoConflicts() throws Exception {
         Assumptions.assumeTrue(dbAvailable,
