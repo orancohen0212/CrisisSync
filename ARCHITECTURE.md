@@ -13,7 +13,31 @@
 Every member also took part in the shared work: the requirements and UML model (Assignment 1 and Part A), the shared `common` package, integration day (10.12), the 4-computer rehearsal, and reviewing each other's code before the defense. Product Owner and Scrum Master roles are listed in `SPRINT_BACKLOG.md`.
 
 ## 2. UML Diagrams
-<!-- TODO (Partner 3): Embed the 6 exported PNG diagrams from Visual Paradigm 18.1. -->
+
+### 2.1 Prototype Scope vs. Full System Model
+The six UML diagrams below model the full CrisisSync system architecture, while the Assignment 2 codebase implements a focused distributed prototype around the `Equipment` table. For the prototype scope, a few infrastructure simplifications are sufficient and intentionally kept lightweight:
+- **Database access:** `JdbcResourceDAO` opens per-operation JDBC connections via `server.dao.DBConnection` and uses single-row Optimistic Locking (`version` column), rather than introducing `JdbcBaseDAO` or a multi-statement `JdbcTransactionManager`.
+- **Client connection:** `LoginUI` connects directly to the server via `CrisisSyncClient.connectToServer(ip, port)` (`onConnectClicked()`) without user authentication (`AuthClientControl`).
+- **Entry points:** `ServerLauncher` and `ClientLauncher` bootstrap the JavaFX applications and runnable JARs.
+- **ECB Dependency Inversion convention:** View interfaces (`InventoryView`, `ServerMonitorView`) and view models (`EquipmentRowViewData`, `ClientConnectionViewData`) carry the `<<boundary>>` stereotype in the class diagram because they define the UI boundary contract, but reside in `client.control` / `server.control` to keep package dependencies strictly one-way (`*.boundary` → `*.control`) with no cyclic dependencies.
+
+### 2.2 Activity Diagram 1 — Resource Package Reservation & Release
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Activity1_ReserveAndRelease). -->
+
+### 2.3 Activity Diagram 2 — SLA Report Generation & Viewing
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Activity2_SlaReport). -->
+
+### 2.4 Package Diagram — Layered ECB Architecture
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (PackageDiagram). -->
+
+### 2.5 Class Diagram — Full ECB Model (OCSF+, JavaFX, JDBC & Design Patterns)
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (ClassDiagram). -->
+
+### 2.6 Sequence Diagram 1 — Resource Package Reservation, Race Condition & Completion
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Sequence1_ReserveResourcePackage). -->
+
+### 2.7 Sequence Diagram 2 — Scheduled & On-Demand SLA Reports
+<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Sequence2_SlaReports). -->
 
 ## 3. Design Patterns
 The ECB class diagram (section 5 of `uml/ClassDiagram.puml`) uses two patterns. Each serves a flexibility requirement from the CrisisSync story, and each is marked with a visible note in the diagram. Both belong to the full system and are implemented in Assignment 3. The Assignment 2 prototype covers only equipment status updates, so it does not use them yet.
