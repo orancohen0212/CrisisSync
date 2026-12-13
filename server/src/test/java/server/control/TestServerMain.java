@@ -7,10 +7,10 @@ public class TestServerMain {
 
     public static void main(String[] args) throws IOException {
         FakeResourceDAO dao = new FakeResourceDAO();
-        FakeResourceControl resourceControl = new FakeResourceControl(dao);
+        ResourceControl resourceControl = new ResourceControl(dao);
         ConsoleMonitorView monitor = new ConsoleMonitorView();
 
-        // build the real CrisisSyncServer on port 5555 with a fake ResourceControl and a console monitor
+        // build the real CrisisSyncServer on port 5555 with ResourceControl and a console monitor
         CrisisSyncServer server = new CrisisSyncServer(5555, resourceControl, monitor);
 
         // start listening for stations
