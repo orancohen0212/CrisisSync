@@ -22,22 +22,22 @@ The six UML diagrams below model the full CrisisSync system architecture, while 
 - **ECB Dependency Inversion convention:** View interfaces (`InventoryView`, `ServerMonitorView`) and view models (`EquipmentRowViewData`, `ClientConnectionViewData`) carry the `<<boundary>>` stereotype in the class diagram because they define the UI boundary contract, but reside in `client.control` / `server.control` to keep package dependencies strictly one-way (`*.boundary` → `*.control`) with no cyclic dependencies.
 
 ### 2.2 Activity Diagram 1 — Resource Package Reservation & Release
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Activity1_ReserveAndRelease). -->
+![Activity Diagram 1 — Resource Package Reservation & Release](uml/Activity1_ReserveAndRelease.png)
 
 ### 2.3 Activity Diagram 2 — SLA Report Generation & Viewing
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Activity2_SlaReport). -->
+![Activity Diagram 2 — SLA Report Generation & Viewing](uml/Activity2_SlaReport.png)
 
 ### 2.4 Package Diagram — Layered ECB Architecture
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (PackageDiagram). -->
+![Package Diagram — Layered ECB Architecture](uml/PackageDiagram.png)
 
 ### 2.5 Class Diagram — Full ECB Model (OCSF+, JavaFX, JDBC & Design Patterns)
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (ClassDiagram). -->
+![Class Diagram — Full ECB Model](uml/ClassDiagram.png)
 
 ### 2.6 Sequence Diagram 1 — Resource Package Reservation, Race Condition & Completion
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Sequence1_ReserveResourcePackage). -->
+![Sequence Diagram 1 — Resource Package Reservation, Race Condition & Completion](uml/Sequence1_ReserveResourcePackage.png)
 
 ### 2.7 Sequence Diagram 2 — Scheduled & On-Demand SLA Reports
-<!-- TODO (Partner 3): Embed exported PNG from Visual Paradigm 18.1 (Sequence2_SlaReports). -->
+![Sequence Diagram 2 — Scheduled & On-Demand SLA Reports](uml/Sequence2_SlaReports.png)
 
 ## 3. Design Patterns
 The ECB class diagram (section 5 of `uml/ClassDiagram.puml`) uses two patterns. Each serves a flexibility requirement from the CrisisSync story, and each is marked with a visible note in the diagram. Both belong to the full system and are implemented in Assignment 3. The Assignment 2 prototype covers only equipment status updates, so it does not use them yet.

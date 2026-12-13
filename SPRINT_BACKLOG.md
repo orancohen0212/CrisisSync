@@ -116,7 +116,7 @@ Items are derived from the use cases and requirements in `REQUIREMENTS.md` (Assi
 | Migrate `CrisisSyncServer` to `EnhancedServer` / `MessageEnvelope` | PB-07 | Yasmin Askarov | 5 | In progress |
 | Integration of all parts and build of the final JARs | PB-11 | Team | 4 | In progress |
 | Four-computer rehearsal of the defense scenario (14.12) | PB-12 | Team | 4 | In progress |
-| Export PNG images of the six diagrams and embed them in `ARCHITECTURE.md` | PB-13 | Oran Cohen | 3 | In progress |
+| Export PNG images of the six diagrams and embed them in `ARCHITECTURE.md` | PB-13 | Oran Cohen | 3 | Done |
 | Design pattern section of `ARCHITECTURE.md` | PB-13 | Yasmin Askarov | 2 | In progress |
 | `ARCHITECTURE.md` database section and `SPRINT_BACKLOG.md` | PB-13 | Lihi Elias, Amit Asaf | 4 | Done |
 | Mutual code walkthrough before the defense (15–16.12) | PB-13 | Team | 4 | In progress |
