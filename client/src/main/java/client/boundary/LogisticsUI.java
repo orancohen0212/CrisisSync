@@ -279,6 +279,13 @@ public class LogisticsUI extends JavaFxView implements InventoryView {
 
     public void showOnStage(Stage stage) {
         Objects.requireNonNull(stage, "stage must not be null");
+        // Reset previous session rows/state so a fresh connection (even after a DB reset to v1)
+        // accepts the server's initial GET_EQUIPMENT snapshot without stale-version filtering.
+        equipmentRows.clear();
+        equipmentTable.getSelectionModel().clearSelection();
+        updateSelectedRow(null, true);
+        updateInFlight = false;
+
         stage.setTitle(getStageTitle());
         Scene scene = root.getScene() != null ? root.getScene() : new Scene(root, 920, 560);
         stage.setScene(scene);
