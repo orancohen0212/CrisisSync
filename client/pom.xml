@@ -53,7 +53,7 @@
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>client.boundary.ClientLauncher</mainClass>
                                 </transformer>
-                                <!-- merges META-INF/services files (e.g. java.sql.Driver of MySQL Connector/J) -->
+                                <!-- merges META-INF/services files of the bundled dependencies (the client has no JDBC driver) -->
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
                             <filters>
