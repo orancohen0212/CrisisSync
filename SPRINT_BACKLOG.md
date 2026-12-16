@@ -85,7 +85,7 @@ Items are derived from the use cases and requirements in `REQUIREMENTS.md` (Assi
 | Design pattern in the model (Strategy + Simple Factory) with a visible note | PB-02 | Team | 3 | Done |
 | Sequence diagram 1: reservation, race condition, cancellation, completion | PB-03 | Team | 6 | Done |
 | Sequence diagram 2: SLA report generation and viewing | PB-03 | Team | 4 | Done |
-| Import the diagrams into Visual Paradigm 18.1 (`G1_Assignment2.vpp`) | PB-02 | Lihi Elias | 3 | Done |
+| Import the diagrams into Visual Paradigm 18.1 (`G01_Assignment2.vpp`) | PB-02 | Lihi Elias | 3 | Done |
 
 ### Sprint 3 — 4.12 to 10.12
 

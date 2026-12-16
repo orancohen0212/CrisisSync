@@ -76,7 +76,7 @@ Tests that need a live MySQL database are skipped when it is not available.
 
 | File | Where it comes from |
 | :--- | :--- |
-| `G01_Assignment2.vpp` | the Visual Paradigm 18.1 model (`G1_Assignment2.vpp` in this repository, renamed to the two-digit group code) |
+| `G01_Assignment2.vpp` | repository root (the Visual Paradigm 18.1 model) |
 | `SPRINT_BACKLOG.md` | repository root |
 | `ARCHITECTURE.md` | repository root |
 | `G01_Prototype_Server.jar` | `server/target/` after `mvn clean package` |
