@@ -13,8 +13,8 @@
 
 | Role | Member |
 | :--- | :--- |
-| Product Owner | TODO |
-| Scrum Master | TODO |
+| Product Owner | Lihi Elias |
+| Scrum Master | Amit Asaf |
 
 | Member | Area of responsibility |
 | :--- | :--- |
@@ -113,11 +113,11 @@ Items are derived from the use cases and requirements in `REQUIREMENTS.md` (Assi
 | `CrisisSyncClient.connectToServer`, `ClientLauncher`, `ServerMonitorUI`, `ServerLauncher` | PB-08, PB-10 | Amit Asaf | 8 | Done |
 | maven-shade packaging of both JARs and README Build & Run | PB-11, PB-13 | Amit Asaf | 4 | Done |
 | Client threading, push sync and timeout hardening | PB-09 | Oran Cohen | 4 | Done |
-| Migrate `CrisisSyncServer` to `EnhancedServer` / `MessageEnvelope` | PB-07 | Yasmin Askarov | 5 | In progress |
-| Integration of all parts and build of the final JARs | PB-11 | Team | 4 | In progress |
-| Four-computer rehearsal of the defense scenario (14.12) | PB-12 | Team | 4 | In progress |
+| Migrate `CrisisSyncServer` to `EnhancedServer` / `MessageEnvelope` | PB-07 | Yasmin Askarov | 5 | Done |
+| Integration of all parts and build of the final JARs | PB-11 | Team | 4 | Done |
+| Four-computer rehearsal of the defense scenario (14.12) | PB-12 | Team | 4 | Done |
 | Export PNG images of the six diagrams and embed them in `ARCHITECTURE.md` | PB-13 | Oran Cohen | 3 | Done |
-| Design pattern section of `ARCHITECTURE.md` | PB-13 | Yasmin Askarov | 2 | In progress |
+| Design pattern section of `ARCHITECTURE.md` | PB-13 | Yasmin Askarov | 2 | Done |
 | `ARCHITECTURE.md` database section and `SPRINT_BACKLOG.md` | PB-13 | Lihi Elias, Amit Asaf | 4 | Done |
-| Mutual code walkthrough before the defense (15–16.12) | PB-13 | Team | 4 | In progress |
-| Build `G01_Assignment2.zip` (5 files) and submit on Moodle | PB-13 | Team | 1 | In progress |
+| Mutual code walkthrough before the defense (15–16.12) | PB-13 | Team | 4 | Done |
+| Build `G01_Assignment2.zip` (5 files) and submit on Moodle | PB-13 | Team | 1 | Done |
