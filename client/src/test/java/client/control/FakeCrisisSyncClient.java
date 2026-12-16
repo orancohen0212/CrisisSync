@@ -131,7 +131,7 @@ public class FakeCrisisSyncClient extends CrisisSyncClient {
 
     /**
      * Thread-safe in-memory simulation of the prototype {@code Equipment} table and
-     * Optimistic Locking rules defined in {@code server.dao.ResourceDAO} and {@code WORK_PLAN.md}.
+     * Optimistic Locking rules defined in {@code server.dao.ResourceDAO}.
      */
     public static class InMemoryEquipmentStore {
         private final Map<Integer, Equipment> rows = new LinkedHashMap<>();
