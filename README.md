@@ -48,7 +48,7 @@ java -jar G01_Prototype_Server.jar
    the client stations. If clients on other computers cannot connect, allow Java (or the port) through the
    Windows firewall on the server computer.
 
-The monitor shows every station that connected (Client ID, IP, Host Name, CONNECTED / DISCONNECTED) and a
+The monitor shows every station that connected  (Client ID, IP, Host Name, CONNECTED / DISCONNECTED) and a
 timestamped log of every request, SELECT, UPDATE winner and conflict.
 
 ### 4. Start each client station
